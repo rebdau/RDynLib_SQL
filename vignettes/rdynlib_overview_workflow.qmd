@@ -1547,6 +1547,17 @@ cmp <- get_compound(qt_path = flax_ftneg, compound_id = 101085)
 cmp
 ```
 
+```{r}
+cdb <- ExpCompDb(flax_ftneg)
+# Print database metadada information
+meta <- metadata(cdb)
+head(meta)
+str(cdb)
+supportedFilters(cdb)
+compounds(cdb, columns = c("compound_id", "name", "formula", "expid", "mass_measured", "retention_time", "compound_accession"),
+          filter = ~ compound_id == "101280")
+```
+
 Next we use the function to align compounds from the same instrument and with different polarities, as a use case here we perform this alignment between maize ftms positive and maize ftms positive:
 
 ```{r}
