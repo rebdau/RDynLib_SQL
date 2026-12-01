@@ -66,375 +66,152 @@ conv.GNPS_SQL <- function(sql_path, expid,
                           thr3 = 0.4,
                           spectrum_type = NULL,
                           IntThres = 5) {
-  
   con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   
-  
-  # Load compounds
-  
   inp.x <- DBI::dbGetQuery(
     con,
-    "
-    SELECT compound_id, mass_measured, retention_time
-    FROM ms_compound
-    WHERE expid = ?
-    ",
+    "SELECT compound_id, mass_measured, retention_time
+     FROM ms_compound
+     WHERE expid = ?",
     params = list(expid)
   )
   
-  if (nrow(inp.x) == 0)
+  if (nrow(inp.x) == 0L) {
     stop("No compounds found for expid = ", expid)
-  
-  inp.x$compound_id    <- as.integer(inp.x$compound_id)
-  inp.x$mass_measured  <- as.numeric(inp.x$mass_measured)
-  inp.x$retention_time <- as.numeric(inp.x$retention_time)
-  
-  inp.x <- inp.x[order(inp.x$retention_time), ]
-  
-  
-  # Load MS2 spectra + peaks
-  
-  if (is.null(spectrum_type)) {
-    
-    # No filtering on spectrum_type
-    ms2_df <- DBI::dbGetQuery(
-      con,
-      "
-      SELECT s.spectrum_id,
-             s.compound_id,
-             s.precursor_mz,
-             p.mz,
-             p.intensity
-      FROM msms_spectrum s
-      INNER JOIN ms_compound c
-          ON s.compound_id = c.compound_id
-      INNER JOIN msms_spectrum_peak p
-          ON s.spectrum_id = p.spectrum_id
-      WHERE s.ms_level = 2
-        AND c.expid = ?
-        AND p.intensity >= ?
-      ",
-      params = list(expid, IntThres)
-    )
-    
-  } else {
-    
-    # Filter on requested spectrum_type
-    ms2_df <- DBI::dbGetQuery(
-      con,
-      "
-      SELECT s.spectrum_id,
-             s.compound_id,
-             s.precursor_mz,
-             p.mz,
-             p.intensity
-      FROM msms_spectrum s
-      INNER JOIN ms_compound c
-          ON s.compound_id = c.compound_id
-      INNER JOIN msms_spectrum_peak p
-          ON s.spectrum_id = p.spectrum_id
-      WHERE s.ms_level = 2
-        AND c.expid = ?
-        AND s.spectrum_type = ?
-        AND p.intensity >= ?
-      ",
-      params = list(expid, spectrum_type, IntThres)
-    )
   }
   
+  inp.x$compound_id <- as.integer(inp.x$compound_id)
+  inp.x$mass_measured <- as.numeric(inp.x$mass_measured)
+  inp.x$retention_time <- as.numeric(inp.x$retention_time)
+  inp.x <- inp.x[order(inp.x$retention_time), , drop = FALSE]
   
-  # Check MS2 data
+  spectrum_sql <- "
+    SELECT s.spectrum_id, s.compound_id, s.precursor_mz, p.mz, p.intensity
+    FROM msms_spectrum s
+    INNER JOIN ms_compound c ON c.compound_id = s.compound_id
+    INNER JOIN msms_spectrum_peak p ON p.spectrum_id = s.spectrum_id
+    WHERE s.ms_level = 2 AND c.expid = ? AND p.intensity >= ?
+  "
+  spectrum_params <- list(expid, IntThres)
   
-  if (nrow(ms2_df) == 0) {
-    
+  if (!is.null(spectrum_type)) {
+    spectrum_sql <- paste0(spectrum_sql, " AND s.spectrum_type = ?")
+    spectrum_params <- c(spectrum_params, list(spectrum_type))
+  }
+  
+  ms2_df <- DBI::dbGetQuery(con, spectrum_sql, params = spectrum_params)
+  
+  if (nrow(ms2_df) == 0L) {
     if (is.null(spectrum_type)) {
-      warning("No MS2 spectra found.")
+      warning("No MS2 peaks found at the requested intensity threshold.")
     } else {
-      warning(
-        "No MS2 spectra found for spectrum_type = ",
-        spectrum_type
-      )
+      warning("No MS2 peaks found for spectrum_type = ", spectrum_type)
     }
-    
     return(NULL)
   }
   
-  
-  # Convert columns
-  
-  ms2_df$compound_id  <- as.integer(ms2_df$compound_id)
-  ms2_df$mz           <- as.numeric(ms2_df$mz)
-  ms2_df$intensity    <- as.numeric(ms2_df$intensity)
+  ms2_df$compound_id <- as.integer(ms2_df$compound_id)
+  ms2_df$mz <- as.numeric(ms2_df$mz)
+  ms2_df$intensity <- as.numeric(ms2_df$intensity)
   ms2_df$precursor_mz <- as.numeric(ms2_df$precursor_mz)
+  ms2_df <- ms2_df[!is.na(ms2_df$intensity), , drop = FALSE]
   
-  
-  # Remove invalid rows
-  
-  ms2_df <- ms2_df[
-    !is.na(ms2_df$intensity),
-    ,
-    drop = FALSE
-  ]
-  
-  if (nrow(ms2_df) == 0) {
+  if (nrow(ms2_df) == 0L) {
     warning("No valid MS2 peaks remaining.")
     return(NULL)
   }
   
+  ms2_split <- split(ms2_df, ms2_df$compound_id)
+  gnps_slots <- paste0("GNPS_", seq_len(5L))
   
-  # Split by compound
-  
-  ms2_split <- split(
-    ms2_df,
-    ms2_df$compound_id
-  )
-  
-  ms2_split <- lapply(
-    ms2_split,
-    function(x) {
-      if (is.null(x) || nrow(x) == 0)
-        NULL
-      else
-        x
+  DBI::dbWithTransaction(con, {
+    if (DBI::dbExistsTable(con, "gnps_add")) {
+      gnps_add <- DBI::dbReadTable(con, "gnps_add")
+    } else {
+      gnps_add <- data.frame(compound_id = integer())
     }
-  )
-  
-  
-  # Load/create GNPS table
-  
-  gnps_add <- tryCatch({
     
-    DBI::dbReadTable(
-      con,
-      "gnps_add"
-    )
+    gnps_add$compound_id <- as.integer(gnps_add$compound_id)
     
-  }, error = function(e) {
+    for (slot in setdiff(gnps_slots, names(gnps_add))) {
+      gnps_add[[slot]] <- rep(NA_character_, nrow(gnps_add))
+    }
     
-    data.frame(
-      compound_id = inp.x$compound_id,
-      GNPS_1 = NA_character_,
-      GNPS_2 = NA_character_,
-      GNPS_3 = NA_character_,
-      GNPS_4 = NA_character_,
-      GNPS_5 = NA_character_,
-      stringsAsFactors = FALSE
-    )
-  })
-  
-  
-  # Make sure compound_id has the same type
-  
-  gnps_add$compound_id <- as.integer(
-    gnps_add$compound_id
-  )
-  
-  
-  # Add missing compound IDs
-  
-  missing_ids <- setdiff(
-    inp.x$compound_id,
-    gnps_add$compound_id
-  )
-  
-  if (length(missing_ids) > 0) {
+    missing_ids <- setdiff(inp.x$compound_id, gnps_add$compound_id)
+    if (length(missing_ids) > 0L) {
+      new_rows <- gnps_add[
+        rep(NA_integer_, length(missing_ids)), , drop = FALSE
+      ]
+      new_rows$compound_id <- missing_ids
+      gnps_add <- rbind(gnps_add, new_rows)
+    }
     
-    gnps_add <- rbind(
-      gnps_add,
-      data.frame(
-        compound_id = missing_ids,
-        GNPS_1 = NA_character_,
-        GNPS_2 = NA_character_,
-        GNPS_3 = NA_character_,
-        GNPS_4 = NA_character_,
-        GNPS_5 = NA_character_,
-        stringsAsFactors = FALSE
-      )
-    )
-  }
-  
-  
-  # Main GNPS loop
-  
-  for (i in seq_len(nrow(inp.x))) {
+    # Reset only this experiment's slots before recomputing the hits.
+    experiment_rows <- gnps_add$compound_id %in% inp.x$compound_id
+    gnps_add[experiment_rows, gnps_slots] <- NA_character_
     
-    sub_id <- inp.x$compound_id[i]
-    sub_mz <- inp.x$mass_measured[i]
-    sub_rt <- inp.x$retention_time[i] + peakwidth
-    
-    sub_lowmz  <- sub_mz - mzerr
-    sub_highmz <- sub_mz + 1.0034 + mzerr
-    
-    forb_lowmz  <- sub_mz + adduct - mzerr
-    forb_highmz <- sub_mz + adduct + 1.0034 + mzerr
-    
-    
-    # Candidates with larger RT
-    
-    valid_j <- which(
-      inp.x$retention_time > sub_rt
-    )
-    
-    if (length(valid_j) == 0)
-      next
-    
-    
-    gnps_list <- list()
-    k <- 1
-    
-    
-    for (j in valid_j) {
+    for (i in seq_len(nrow(inp.x))) {
+      sub_id <- inp.x$compound_id[i]
+      sub_mz <- inp.x$mass_measured[i]
+      sub_rt <- inp.x$retention_time[i] + peakwidth
       
-      prod_id <- inp.x$compound_id[j]
-      mzj     <- inp.x$mass_measured[j]
-      
-      
-      # Exclude isotopes/adducts
-      
-      isotope_ok <- (
-        mzj < sub_lowmz ||
-          mzj > sub_highmz
-      )
-      
-      adduct_ok <- (
-        mzj < forb_lowmz ||
-          mzj > forb_highmz
-      )
-      
-      if (!(isotope_ok && adduct_ok))
+      if (!is.finite(sub_mz) || !is.finite(sub_rt) ||
+          is.null(ms2_split[[as.character(sub_id)]])) {
         next
+      }
       
+      sub_lowmz <- sub_mz - mzerr
+      sub_highmz <- sub_mz + 1.0034 + mzerr
+      forb_lowmz <- sub_mz + adduct - mzerr
+      forb_highmz <- sub_mz + adduct + 1.0034 + mzerr
       
-      # Check spectra existence
-      
-      if (
-        is.null(ms2_split[[as.character(sub_id)]]) ||
-        is.null(ms2_split[[as.character(prod_id)]])
+      valid_j <- which(
+        inp.x$retention_time > sub_rt & is.finite(inp.x$mass_measured)
       )
-        next
+      gnps_list <- list()
       
-      
-      # Compare spectra
-      
-      out <- targMS2comp_SQL(
-        sub_id,
-        prod_id,
-        ms2_split,
-        IntThres = IntThres
-      )
-      
-      if (is.null(out) || nrow(out) == 0)
-        next
-      
-      
-      # Threshold calculations
-      
-      thresh1 <- (
-        out$COMMON_IONS +
-          out$COMMON_LOSS
-      ) / 2
-      
-      
-      min_ions <- min(
-        out$COMMON_IONS,
-        out$COMMON_LOSS,
-        na.rm = TRUE
-      )
-      
-      if (
-        is.na(min_ions) ||
-        min_ions == 0
-      )
-        next
-      
-      
-      thresh2 <- thresh1 / min_ions
-      
-      
-      thresh3 <- (
-        out$DOT_IONS +
-          out$DOT_LOSS
-      ) / 2
-      
-      
-      # Optional debug
-      
-      cat(
-        "Comparing:",
-        sub_id,
-        "vs",
-        prod_id,
-        "\n"
-      )
-      
-      print(
-        c(
-          thresh1 = thresh1,
-          thresh2 = thresh2,
-          thresh3 = thresh3
-        )
-      )
-      
-      
-      # Apply thresholds
-      
-      if (
-        !is.na(thresh1) &&
-        !is.na(thresh2) &&
-        !is.na(thresh3) &&
-        thresh1 > thr1 &&
-        thresh2 > thr2 &&
-        thresh3 > thr3
-      ) {
+      for (j in valid_j) {
+        prod_id <- inp.x$compound_id[j]
+        prod_mz <- inp.x$mass_measured[j]
         
-        gnps_list[[k]] <- out
-        k <- k + 1
+        isotope_ok <- prod_mz < sub_lowmz || prod_mz > sub_highmz
+        adduct_ok <- prod_mz < forb_lowmz || prod_mz > forb_highmz
+        
+        if (!isotope_ok || !adduct_ok ||
+            is.null(ms2_split[[as.character(prod_id)]])) {
+          next
+        }
+        
+        out <- targMS2comp_SQL(
+          sub_id, prod_id, ms2_split, IntThres = IntThres
+        )
+        if (is.null(out) || nrow(out) == 0L) {
+          next
+        }
+        
+        mean_count <- (out$COMMON_IONS + out$COMMON_LOSS) / 2
+        min_count <- pmin(out$COMMON_IONS, out$COMMON_LOSS)
+        mean_score <- (out$DOT_IONS + out$DOT_LOSS) / 2
+        
+        keep <- which(
+          min_count > 0 &
+            mean_count > thr1 &
+            mean_count / min_count > thr2 &
+            mean_score > thr3
+        )
+        
+        if (length(keep) > 0L) {
+          gnps_list[[length(gnps_list) + 1L]] <- out[keep, , drop = FALSE]
+        }
+      }
+      
+      if (length(gnps_list) > 0L) {
+        gnps_add <- rank.GNPS_SQL(do.call(rbind, gnps_list), gnps_add, inp.x)
       }
     }
     
-    
-    # Rank GNPS hits
-    
-    if (length(gnps_list) > 0) {
-      
-      gnps.df <- do.call(
-        rbind,
-        gnps_list
-      )
-      
-      gnps_add <- rank.GNPS_SQL(
-        gnps.df,
-        gnps_add,
-        inp.x
-      )
-    }
-  }
-  
-  
-  # Write GNPS table
-  
-  DBI::dbExecute(
-    con,
-    "DROP TABLE IF EXISTS gnps_add_new"
-  )
-  
-  DBI::dbWriteTable(
-    con,
-    "gnps_add_new",
+    DBI::dbWriteTable(con, "gnps_add", gnps_add, overwrite = TRUE)
     gnps_add
-  )
-  
-  DBI::dbExecute(
-    con,
-    "DROP TABLE IF EXISTS gnps_add"
-  )
-  
-  DBI::dbExecute(
-    con,
-    "ALTER TABLE gnps_add_new RENAME TO gnps_add"
-  )
-  
-  
-  return(gnps_add)
+  })
 }
