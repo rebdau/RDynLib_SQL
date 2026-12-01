@@ -37,73 +37,115 @@ allGNPS_SQL <- function(sql_path,
                         thr1 = 1,
                         thr2 = 0.9,
                         thr3 = 0.4) {
+  con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
   
-  con <- dbConnect(RSQLite::SQLite(), sql_path)
-  on.exit(dbDisconnect(con), add = TRUE)
-  
-  compounds <- dbGetQuery(
-    con,
-    sprintf("SELECT compound_id FROM ms_compound WHERE expid = %d", exp.id)
-  )
-  
-  if (nrow(compounds) == 0)
-    return(data.frame())
-  
-  comp_ids <- compounds$compound_id
-  
-  gnps_add <- dbGetQuery(con, "SELECT * FROM gnps_add")
-  gnps_add <- gnps_add[gnps_add[,1] %in% comp_ids, ]
-  
-  gnps.res <- data.frame(
+  empty <- data.frame(
     compid.sub = integer(),
     compid.prod = integer(),
     mass.diff = numeric(),
     ions.prod = integer(),
     ave.common = numeric(),
     ave.dot = numeric(),
-    stringsAsFactors = FALSE
+    matched_fragments_count = integer(),
+    fragment_score = numeric(),
+    neutral_loss_score = numeric(),
+    substrate_fragment_coverage = numeric(),
+    product_fragment_coverage = numeric(),
+    substrate_neutral_loss_coverage = numeric(),
+    product_neutral_loss_coverage = numeric()
   )
   
-  k <- 1
+  if (!DBI::dbExistsTable(con, "gnps_add")) {
+    return(empty)
+  }
+  
+  compounds <- DBI::dbGetQuery(
+    con,
+    "SELECT compound_id FROM ms_compound WHERE expid = ?",
+    params = list(exp.id)
+  )
+  
+  gnps_add <- DBI::dbReadTable(con, "gnps_add")
+  gnps_add <- gnps_add[
+    gnps_add$compound_id %in% compounds$compound_id, , drop = FALSE
+  ]
+  
+  if (is.null(nr_col)) {
+    nr_col <- ncol(gnps_add)
+  }
+  
+  slot_names <- intersect(
+    paste0("GNPS_", seq_len(5L)),
+    head(names(gnps_add), nr_col)
+  )
+  
+  rows <- list()
   
   for (i in seq_len(nrow(gnps_add))) {
-    
-    compid.sub <- as.integer(gnps_add[i,1])
-    
-    for (j in 2:nr_col) {
+    for (slot in slot_names) {
+      cell <- gnps_add[[slot]][i]
+      if (is.na(cell) || !nzchar(cell)) {
+        next
+      }
       
-      cell_value <- gnps_add[i,j]
-      if (is.na(cell_value) || cell_value == "") next
+      parts <- strsplit(cell, "!!", fixed = TRUE)[[1L]]
+      if (length(parts) < 3L) {
+        next
+      }
       
-      parts <- strsplit(cell_value, "!!")[[1]]
-      if (length(parts) < 3) next
+      fields <- strsplit(parts[2L], "!", fixed = TRUE)[[1L]]
+      legacy <- length(fields) == 4L
+      if (!legacy && length(fields) != 11L) {
+        next
+      }
       
-      subparts <- strsplit(parts[2], "!")[[1]]
-      if (length(subparts) < 4) next
+      product_id <- as.integer(fields[4L])
+      if (is.na(product_id)) {
+        next
+      }
       
-      compid.prod <- as.integer(subparts[4])
-      if (is.na(compid.prod)) next
+      if (legacy) {
+        forward <- as.numeric(fields[2L])
+        reverse <- as.numeric(fields[3L])
+        mean_coverage <- round((forward + reverse) / 2, 3)
+        score <- NA_real_
+      } else {
+        forward <- as.numeric(fields[8L])
+        reverse <- as.numeric(fields[9L])
+        mean_coverage <- as.numeric(fields[2L])
+        score <- as.numeric(fields[3L])
+      }
       
-      gnps.res[k,] <- list(
-        compid.sub,
-        compid.prod,
-        as.numeric(parts[3]),
-        as.integer(subparts[1]),
-        as.numeric(subparts[2]),
-        as.numeric(subparts[3])
+      rows[[length(rows) + 1L]] <- data.frame(
+        compid.sub = as.integer(gnps_add$compound_id[i]),
+        compid.prod = product_id,
+        mass.diff = as.numeric(parts[3L]),
+        ions.prod = as.integer(fields[1L]),
+        ave.common = mean_coverage,
+        ave.dot = score,
+        matched_fragments_count = as.integer(fields[5L]),
+        fragment_score = as.numeric(fields[6L]),
+        neutral_loss_score = as.numeric(fields[7L]),
+        substrate_fragment_coverage = forward,
+        product_fragment_coverage = reverse,
+        substrate_neutral_loss_coverage = as.numeric(fields[10L]),
+        product_neutral_loss_coverage = as.numeric(fields[11L])
       )
-      
-      k <- k + 1
     }
   }
   
-  ##Apply thresholds 
-  gnps.res <- gnps.res[
-    gnps.res$ions.prod > thr1 &
-      gnps.res$ave.common > thr2 &
-      gnps.res$ave.dot > thr3, ]
+  if (length(rows) == 0L) {
+    return(empty)
+  }
   
-  gnps.res <- gnps.res[order(gnps.res$compid.sub), ]
+  edges <- do.call(rbind, rows)
   
-  return(gnps.res)
+  keep <- with(
+    edges,
+    ions.prod > thr1 & ave.common > thr2 & ave.dot > thr3
+  )
+  edges <- edges[which(keep), , drop = FALSE]
+  
+  edges[order(edges$compid.sub), , drop = FALSE]
 }

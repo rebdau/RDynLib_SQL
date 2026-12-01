@@ -57,11 +57,11 @@ conv.CSPP_SQL <- function(inp.x,
   inp.x <- as.data.table(inp.x)
   inp.x$compound_id <- as.character(inp.x$compound_id)
   
-  # ---- SELF JOIN BASE ----
+  # SELF JOIN BASE
   pairs <- CJ(sub  = inp.x$compound_id,
               prod = inp.x$compound_id)
   
-  # ---- JOIN metadata ----
+  # JOIN metadata 
   pairs <- merge(
     pairs,
     data.table(sub      = inp.x$compound_id,
@@ -87,13 +87,13 @@ conv.CSPP_SQL <- function(inp.x,
   # avoid self matches
   pairs <- pairs[sub != prod]
   
-  # ---- MASS FILTER ----
+  # MASS FILTER 
   pairs[, diff := (mass_prod - mass_sub) - mzdiff]
   pairs <- pairs[abs(diff) <= mzerr]
   
   if (nrow(pairs) == 0) return(data.frame())
   
-  # ---- RT FILTER ----
+  #RT FILTER
   if (direc == 1) {
     pairs <- pairs[rt_prod < rt_sub - peakwidth]
   } else if (direc == 2) {
@@ -104,7 +104,7 @@ conv.CSPP_SQL <- function(inp.x,
   
   if (nrow(pairs) == 0) return(data.frame())
   
-  # ---- MS2 SCORING ----
+  # MS2 SCORING
   out_list <- vector("list", nrow(pairs))
   
   for (i in seq_len(nrow(pairs))) {

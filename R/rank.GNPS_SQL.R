@@ -21,44 +21,47 @@
 #' A data frame corresponding to the updated GNPS annotation table.
 #'
 rank.GNPS_SQL <- function(gnps.df, gnps_add, inp.x) {
-  
-  # Scoring
   gnps.df$scor <- gnps.df$COMMON_IONS * gnps.df$DOT_IONS +
     gnps.df$COMMON_LOSS * gnps.df$DOT_LOSS
   
-  gnps.df <- gnps.df[order(gnps.df$scor, decreasing = TRUE), ]
+  gnps.df <- gnps.df[order(gnps.df$scor, decreasing = TRUE), , drop = FALSE]
   
-  gnps.df$ave_cnt <- rowMeans(cbind(gnps.df$FORW_IONS,
-                                    gnps.df$REV_IONS), na.rm = TRUE)
+  mass_by_id <- setNames(inp.x$mass_measured, as.character(inp.x$compound_id))
   
-  gnps.df$ave_dot <- rowMeans(cbind(gnps.df$DOT_IONS,
-                                    gnps.df$DOT_LOSS), na.rm = TRUE)
-  
-  gnps.df$massdiff <- abs(
-    inp.x$mass_measured[match(gnps.df$COMPID.prod, inp.x$compound_id)] -
-      inp.x$mass_measured[match(gnps.df$COMPID.sub, inp.x$compound_id)]
-  )
-  
-  for (k in seq_len(min(5, nrow(gnps.df)))) {
+  for (k in seq_len(min(5L, nrow(gnps.df)))) {
+    hit <- gnps.df[k, , drop = FALSE]
+    sub_id <- as.character(hit$COMPID.sub)
+    prod_id <- as.character(hit$COMPID.prod)
+    row_idx <- match(sub_id, as.character(gnps_add$compound_id))
     
-    compid_sub  <- gnps.df$COMPID.sub[k]
-    compid_prod <- gnps.df$COMPID.prod[k]
+    if (is.na(row_idx)) {
+      next
+    }
     
-    gnps_name <- paste(
-      "GNPS","!!",
-      gnps.df$COMMON_LOSS[k],"!",
-      gnps.df$FORW_IONS[k],"!",
-      gnps.df$REV_IONS[k],"!",
-      compid_prod,"!!",
-      round(gnps.df$massdiff[k],3),
-      sep=""
+    mean_fragment_coverage <- round(
+      (hit$FORW_IONS + hit$REV_IONS) / 2, 3
+    )
+    score <- round((hit$DOT_IONS + hit$DOT_LOSS) / 2, 3)
+    mz_diff <- round(abs(mass_by_id[prod_id] - mass_by_id[sub_id]), 3)
+    
+    fields <- c(
+      hit$COMMON_LOSS,
+      mean_fragment_coverage,
+      score,
+      prod_id,
+      hit$COMMON_IONS,
+      hit$DOT_IONS,
+      hit$DOT_LOSS,
+      hit$FORW_IONS,
+      hit$REV_IONS,
+      hit$FORW_LOSS,
+      hit$REV_LOSS
     )
     
-    row_idx <- match(compid_sub, gnps_add$compound_id)
-    
-    if (!is.na(row_idx))
-      gnps_add[row_idx, k + 1] <- gnps_name
+    gnps_add[[paste0("GNPS_", k)]][row_idx] <- paste0(
+      "GNPS!!", paste(fields, collapse = "!"), "!!", mz_diff
+    )
   }
   
-  return(gnps_add)
+  gnps_add
 }

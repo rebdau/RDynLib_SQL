@@ -8,15 +8,13 @@ format:
 author: "Ahlam Mentag, Rebecca Dauwe, Johannes Rainer"
 ---
 
-## Shiny Documents
+## Overview
 
-This Quarto document presents a workflow for the characterization and 
-visualization of molecular networks. It includes the analysis of known
-compounds detected in FT-MS data and their corresponding features in QTOF 
-datasets, as well as the visualization of ion trap–based and QTOF-based neutral
-loss analyses. The document further summarizes the results of CID spectral 
-matching, describes the annotation and incorporation of characterized molecules 
-into the database.
+This workflow illustrates how **RDynLib** uses **molecular networks** to support metabolite **structural annotation**. It starts with characterized compounds detected in flaxseed **FT-MS** data and examines their corresponding features in **QTOF** datasets. These compounds provide starting points for exploring how related features cluster and which spectral relationships can help characterize additional metabolites.
+
+The workflow visualizes ion trap–based and QTOF-based neutral-loss analyses through **Candidate Substrate–Product Pair (CSPP)** networks and uses CID spectral matching to explore fragmentation similarities in **GNPS-like molecular networks**. Viewing these networks together brings complementary evidence into focus. Shared fragmentation patterns can highlight structurally related features, while neutral losses can suggest candidate biochemical transformations.
+
+Finally, the workflow summarizes the **CID spectral matching results** and shows how network relationships and individual spectral comparisons inform the annotation of selected compounds. The resulting annotations are recorded in the flaxseed DynLib database, along with the supporting evidence and the reasoning behind the assigned confidence level.
 
 ## Load required libraries
 
@@ -37,10 +35,10 @@ load_all()
 ```
 
 
-#FTMS flax negative
-We start by loading the flax sql qtof and ftms data, the cspp file that contains 
-the biochemical transformations, and the charge_file where we mention the charge 
-of the known compound in our flax database:
+#Data Import
+
+The DynLib SQLite databases used in this workflow are available on Zenodo. Before proceeding, download the required databases by following the [database download tutorial](00_Download_Dynlib_databases.qmd).
+
 ```{r}
 #| message: false
 #| results: "hide"
@@ -56,10 +54,16 @@ con_fft <- dbConnect(RSQLite::SQLite(), flax_ftneg)
 # flax QTOFneg
 flax_qtofneg <- here("data","zenodo", "flax_qtofneg.sqlite")
 con_fqt <- dbConnect(RSQLite::SQLite(), flax_qtofneg)
+```
 
+We load two input files for the CSPP analysis. The CSPP file lists the biochemical transformations to consider, and the charge file (charge_file) specifies the ion charge of the characterized compound in the flaxseed DynLib database.
+
+```{r}
 cspp_ft <- here("data","cspp_flax.txt")
 charge_file <- here("data", "ftms_all_compounds_RD.xlsx")
 ```
+
+
 
 Extract the available experiments in the flax ftms database:
 ```{r}
@@ -100,16 +104,34 @@ Overall.net_SQL(sql_path = flax_ftneg, exp.id = 266, dbkey = 101280, min = 0,
                 nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
 ```
 
+
+
 Based on the spectral similarity results performed in the **rdynlib_overview_workflow.qmd** 
 workflow, the compound 101280 from ftms flax data had a high similarity with 
 the 74905 refers to quercetin dihexoside compound from maize data.
 Here we visualize the MSn spectra of both compounds:
 ```{r}
-MSnplot_SQL(flax_ftneg, 101280, thr_int = 100)
+plotMSn(flax_ftneg,
+                    compound_id = 101280,
+                    prcx = 0.6,
+                    thr_int = 0,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
 ```
 
 ```{r}
-MSnplot_SQL(maize_ftneg, 74905, thr_int = 100)
+plotMSn(maize_ftneg,
+                    compound_id = 74905,
+                    prcx = 0.6,
+                    thr_int = 0,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
 ```
 The spectral plots shows a high similarity in MS2 level between 74905 and 101280,
 
@@ -131,7 +153,15 @@ Now we show the ion trap based analysis of 101141 compound:
 ```{r}
 #| fig-width: 14
 #| fig-height: 4
-MSnplot_SQL(flax_ftneg, 101141, thr_int = 100)
+plotMSn(flax_ftneg,
+                    compound_id = 101141,
+                    prcx = 0.6,
+                    thr_int = 0,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
 ```
 
 

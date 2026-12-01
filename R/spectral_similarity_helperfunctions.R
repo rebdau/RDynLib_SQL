@@ -34,13 +34,25 @@ remove_duplicates <- function(mz, intensity) {
 
 #' Calculate spectral similarity using the DynLib symmetric dot product
 #'
-#' Function to calculate the symmetric dot product between two spectra. As
-#' input **matched** peak matrices are expected, such as those returned by
-#' `dynlib_map()`. These input matrices are expected to have the same number
-#' of rows, with the same row in both matrices `x` and `y` representing a
-#' matching peak. The matrices can also contain neutral loss peaks. Importantly
-#' each matrix has to also contain the m/z-weighted intensity sum as an
-#' *attribute* to the matrix (i.e. `attributes(x)$wintensity_sum)`).
+#' Calculates the weighted symmetric dot product between the matched
+#' peaks of two spectra, using aligned peak matrices such as those
+#' returned by dynlibmatch2_map().
+#'
+#' The input matrices must have the same number of rows, with
+#' corresponding rows representing matched peak pairs identified
+#' through common fragment m/z values or common neutral losses.
+#'
+#' Peak intensities are weighted according to intensity^n * mz^m.
+#' Each matrix must contain the sum of squared weighted intensities
+#' of the matched peaks as the attribute "wintensity_sum".
+#'
+#' The resulting score describes the similarity of the weighted
+#' intensity distributions of the matched peaks. Unmatched peaks
+#' do not contribute to the calculation and therefore do not
+#' penalize the similarity score.
+#'
+#' A score of zero is returned if fewer than two matched peak pairs
+#' are provided or if the input matrices contain missing values.
 #'
 #' @param x `numeric` 2-column `matrix` with the m/z and intensity values of
 #'     **matched** peaks.
@@ -79,17 +91,29 @@ dynlib_symmetric_dotproduct <- function(x, y, n = 3, m = 0.6, ...) {
 }
 
 
-#' Match fragment and neutral-loss peaks between spectra
+#' Match fragment ions and neutral losses between spectra
 #'
-#' Matches/maps peaks between the two provided peak matrices.
+#' Fragment m/z values are rounded to integer masses and duplicate
+#' m/z values are removed by retaining the highest intensity.
+#'
+#' Common fragment ions are matched first, followed by common neutral
+#' losses among the remaining unmatched fragment ions in both spectra.
+#' Peaks already matched through their fragment m/z values are not
+#' considered for neutral-loss matching.
 #'
 #' @return
+#' A list of two aligned numeric matrices containing the m/z and
+#' intensity values of the matched peaks. Each row represents a
+#' matched peak pair, corresponding either to a common fragment ion
+#' or to an additional common neutral loss.
 #'
-#' a list with numeric matrices containing only the matched peaks between
-#' the two input spectra. The m/z weighted intensity sum of each (cleaned) peak
-#' matrix is returned as an attribute `"wintensity_sum"` to each table.
+#' The sum of squared m/z-weighted intensities of the matched peaks
+#' is stored as the attribute "wintensity_sum" of each matrix.
 #'
-#' @author Ahlam Mentag
+#' Empty matrices are returned if fewer than two matched peak pairs
+#' are found.
+
+#' @author Ahlam Mentag, Rebecca Dauwe
 dynlibmatch2_map <- function(
     x, y,
     xPrecursorMz, yPrecursorMz,

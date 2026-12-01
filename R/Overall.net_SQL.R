@@ -1,47 +1,33 @@
-#' @title Local networks for a selected COMPID 
+#' @title Plot local CSPP and GNPS networks for a selected compound
 #'
-#' @description the Overall.net_SQL() function plots the CSPP or GNPS-like 
-#' local networks, it iterates through the net.addit() and Local.net_SQL()
-#' functions. The net.addit() function is responsible for generating lists 
-#' of network nodes and edges by the net.nodes() and either the allCSPP() or 
-#' allGNPS() functions, respectively. This generates the nodes and edges for 
-#' the experiment-based global network. Only edges are retained that pass 
-#' certain CID spectral similarity thresholds. The Local.net_SQL() function will 
-#' select those nodes and edges belonging to the local network of the selected
-#'COMPID and display the network graph.
-#' 
-#' @param sql_path 'character(1)' path to the sqlite database.
-#' 
-#' @param exp.id 'number(1)' experiment to use for network generation.
-#' 
-#' @param dbkey 'number(1)' compound_id, serving as the starting point of the 
-#' molecular networking.Only nodes and edges connected to this COMPID within 
-#' the specified number of sequential connections (`nr_of_seq`) are included 
-#' in the displayed CSPP and GNPS local networks.
-#' 
-#' @param min numeric(1) Minimum intensity for the spectra. 
-#' For instruments with high sensitivity, a value like 5 can be used, whereas  
-#' for instruments with lower sensitivity, a value like 100 may be appropriate.
-#' 
-#' @param nr_of_seq 'number(1)' size of local network, i.e., number of 
-#' subsequent edges starting from the node representing the selected COMPID.
-#' 
-#' @param thr1 'number(1)' minimum number of product ions (varying between 0 
-#' and 1) of one CID spectrum that can be traced in another CID spectrum,
-#' set on 1 by default.
-#' 
-#' @param thr2 'number(1)' dot product threshold for the common ions 
-#' between two CID spectra, set on 0.9 by default.
-#' 
-#' @param thr3 'number(1)' average of the dot products obtained for the common 
-#' product ions and the common neutral losses, by default set on 0.4.
-#' 
-#' @return returns a list of the cspp and gnps-like information and plots 
-#'         the final network of the given compound_id in a given experiment.
-#'         
-#' @author Ahlam Mentag
-#' 
-#' @import igraph
+#' @description Follow outgoing edges from the selected compound and plot
+#'   its local CSPP and GNPS networks. Edge thickness and opacity are based
+#'   on the mean fragment and neutral-loss dot-product score. CSPP edges
+#'   are labelled with transformation codes, and GNPS edges are labelled
+#'   with absolute m/z differences.
+#'
+#' @param sql_path Path to the SQLite database.
+#' @param exp.id Experiment ID.
+#' @param dbkey Compound ID of the starting node.
+#' @param output_png Optional path for saving both panels to a PNG file.
+#' @param min Minimum peak intensity passed to \code{net.nodes_SQL()}.
+#' @param nr_of_seq Maximum number of outgoing edge steps from \code{dbkey}.
+#' @param thr1,thr2,thr3 Thresholds for retaining edges. For CSPP, they apply
+#'   to the matched fragment count, mean fragment coverage, and mean
+#'   dot-product score, respectively. For GNPS, they apply to the matched
+#'   neutral-loss count, mean fragment coverage, and mean dot-product score,
+#'   respectively. CSPP retains values at or above each threshold. GNPS
+#'   requires values strictly above each threshold.
+#'
+#' @return A named list with \code{CSPP} and \code{GNPS} entries. Each entry
+#'   contains the local node table followed by the local edge table. The
+#'   CSPP edge table contains \code{conv.type}, and the GNPS edge table
+#'   contains \code{mz_diff_label}. See \code{\link{net.addit_SQL}} for
+#'   definitions of all edge columns. When multiple transformations connect
+#'   the same substrate and product, the CSPP edge table keeps one row per
+#'   transformation and the plot combines their labels on one edge.
+#'
+#' @author Ahlam Mentag, Rebecca Dauwe
 #' @export
 Overall.net_SQL <- function(sql_path,
                             exp.id,
@@ -52,42 +38,68 @@ Overall.net_SQL <- function(sql_path,
                             thr1 = 0,
                             thr2 = 0,
                             thr3 = 0) {
-  
-  ## CSPP
-  net.lst1 <- net.addit_SQL(
-    sql_path = sql_path,
-    exp.id = exp.id,
-    nettype = "CSPP",
-    min = min,
-    thr1 = thr1,
-    thr2 = thr2,
-    thr3 = thr3
-  )
-  
-  ## GNPS
-  net.lst2 <- net.addit_SQL(
-    sql_path = sql_path,
-    exp.id = exp.id,
-    nettype = "GNPS",
-    min = min,
-    thr1 = thr1,
-    thr2 = thr2,
-    thr3 = thr3
-  )
-  
-  ## COMBINE BOTH NETWORKS
   combined_net <- list(
-    CSPP = net.lst1,
-    GNPS = net.lst2
+    CSPP = net.addit_SQL(
+      sql_path = sql_path,
+      exp.id = exp.id,
+      nettype = "CSPP",
+      min = min,
+      thr1 = thr1,
+      thr2 = thr2,
+      thr3 = thr3
+    ),
+    GNPS = net.addit_SQL(
+      sql_path = sql_path,
+      exp.id = exp.id,
+      nettype = "GNPS",
+      min = min,
+      thr1 = thr1,
+      thr2 = thr2,
+      thr3 = thr3
+    )
   )
   
-  ## SINGLE PLOT
-  locNET <- Local.net_SQL(
-    net.lst = combined_net,
+  # Supply the columns used by the existing Local.net_SQL() plotter.
+  plot_net <- lapply(combined_net, function(net) {
+    edges <- net[[2L]]
+    
+    plot_edges <- data.frame(
+      compid.sub = edges$compid.sub,
+      compid.prod = edges$compid.prod,
+      conv.type = if ("mz_diff_label" %in% names(edges)) {
+        edges$mz_diff_label
+      } else {
+        edges$conv.type
+      },
+      ions.prod = edges$matched_fragments_count,
+      ave.common = edges$mean_fragment_coverage,
+      ave.dot = edges$score,
+      common.nr = edges$coverage_weighted_fragments_count,
+      common.nr.rel = edges$normalized_coverage_weighted_fragment_count,
+      dot.rel = round(edges$score * 8)
+    )
+    
+    list(net[[1L]], plot_edges)
+  })
+  
+  local_net <- Local.net_SQL(
+    net.lst = plot_net,
     dbkey = dbkey,
     nr_of_seq = nr_of_seq,
     output_png = output_png
   )
   
-  return(locNET)
+  for (type in names(local_net)) {
+    plotted_edges <- local_net[[type]][[2L]]
+    full_edges <- combined_net[[type]][[2L]]
+    
+    plotted_pairs <- paste(plotted_edges$compid.sub, plotted_edges$compid.prod)
+    full_pairs <- paste(full_edges$compid.sub, full_edges$compid.prod)
+    
+    local_net[[type]][[2L]] <- full_edges[
+      full_pairs %in% plotted_pairs, , drop = FALSE
+    ]
+  }
+  
+  return(local_net)
 }

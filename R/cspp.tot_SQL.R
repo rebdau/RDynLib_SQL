@@ -66,26 +66,31 @@ cspp.tot_SQL <- function(sql_path, expid,
                          charge_file = NULL,
                          reset = TRUE,
                          verbose = TRUE) {
+  log <- function(...) {
+    if (verbose) {
+      message(sprintf(...))
+    }
+  }
   
-  log <- function(...) if (verbose) message(sprintf(...))
+  con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
   
-  con <- dbConnect(SQLite(), sql_path)
-  on.exit(dbDisconnect(con), add = TRUE)
+  inp.x <- data.table::as.data.table(DBI::dbGetQuery(
+    con,
+    "SELECT compound_id, mass_measured, retention_time
+     FROM ms_compound
+     WHERE expid = ?",
+    params = list(expid)
+  ))
   
-  inp.x <- as.data.table(dbGetQuery(con, sprintf("
-    SELECT compound_id, mass_measured, retention_time
-    FROM ms_compound
-    WHERE expid = %d
-  ", expid)))
-  
+  experiment_ids <- as.character(inp.x$compound_id)
   inp.x <- inp.x[!is.na(mass_measured)]
   inp.x[, compound_id := as.character(compound_id)]
   
   log("Loaded MS1 compounds: %d", nrow(inp.x))
   
   if (!is.null(charge_file)) {
-    
-    charge_dt <- as.data.table(readxl::read_excel(charge_file))
+    charge_dt <- data.table::as.data.table(readxl::read_excel(charge_file))
     charge_dt[, compound_id := as.character(compound_id)]
     charge_dt[, doublecharged := tolower(trimws(as.character(doublecharged)))]
     
@@ -96,145 +101,111 @@ cspp.tot_SQL <- function(sql_path, expid,
       all.x = TRUE
     )
     
-    inp.x[, mass_measured := fifelse(
+    inp.x[, mass_measured := data.table::fifelse(
       doublecharged %in% c("true", "t", "1"),
       (mass_measured * 2) + 1.007276,
       mass_measured
     )]
-    
     inp.x[, doublecharged := NULL]
     
     log("Charge correction applied from Excel file.")
   }
   
-  conv_raw <- fread(cspp)
+  mz_by_id <- setNames(inp.x$mass_measured, inp.x$compound_id)
   
-  conv <- data.table(
-    type = trimws(conv_raw[[1]]),
-    mzdiff = as.numeric(conv_raw[[3]]),
-    direc = as.integer(conv_raw[[5]])
+  conv_raw <- data.table::fread(cspp)
+  conv <- data.table::data.table(
+    type = trimws(conv_raw[[1L]]),
+    mzdiff = as.numeric(conv_raw[[3L]]),
+    direc = as.integer(conv_raw[[5L]])
   )
-  
   conv[, col_name := type]
   
+  spectrum_sql <- "
+    SELECT s.spectrum_id, s.compound_id, s.precursor_mz
+    FROM msms_spectrum s
+    JOIN ms_compound c ON c.compound_id = s.compound_id
+    WHERE c.expid = ? AND s.ms_level = 2
+  "
+  spectrum_params <- list(expid)
+  
   if (is.null(spectrum_type)) {
-    
-    ## No filtering on spectrum_type
-    spec_df <- as.data.table(
-      dbGetQuery(
-        con,
-        "
-      SELECT spectrum_id, compound_id, precursor_mz
-      FROM msms_spectrum
-      WHERE ms_level = 2
-      "
-      )
-    )
-    
     log("Spectrum type: all MS2 spectrum types")
-    
   } else {
-    
-    ## Filter on the requested spectrum_type
-    spec_df <- as.data.table(
-      dbGetQuery(
-        con,
-        "
-      SELECT spectrum_id, compound_id, precursor_mz
-      FROM msms_spectrum
-      WHERE ms_level = 2
-        AND spectrum_type = ?
-      ",
-        params = list(spectrum_type)
-      )
+    placeholders <- paste(rep("?", length(spectrum_type)), collapse = ", ")
+    spectrum_sql <- paste0(
+      spectrum_sql, " AND s.spectrum_type IN (", placeholders, ")"
     )
-    
-    log("Spectrum type: %s", spectrum_type)
+    spectrum_params <- c(spectrum_params, as.list(spectrum_type))
+    log("Spectrum type: %s", paste(spectrum_type, collapse = ", "))
   }
   
-  peak_df <- as.data.table(dbGetQuery(con, sprintf("
-    SELECT p.spectrum_id, p.mz, p.intensity, s.compound_id
-    FROM msms_spectrum_peak p
-    JOIN msms_spectrum s USING(spectrum_id)
-    WHERE p.intensity >= %d
-  ", IntThres)))
+  spec_df <- data.table::as.data.table(DBI::dbGetQuery(
+    con, spectrum_sql, params = spectrum_params
+  ))
+  
+  peak_df <- data.table::as.data.table(DBI::dbGetQuery(
+    con,
+    "SELECT p.spectrum_id, p.mz, p.intensity, s.compound_id
+     FROM msms_spectrum_peak p
+     JOIN msms_spectrum s ON s.spectrum_id = p.spectrum_id
+     JOIN ms_compound c ON c.compound_id = s.compound_id
+     WHERE c.expid = ? AND p.intensity >= ?",
+    params = list(expid, IntThres)
+  ))
   
   ms2_df <- peak_df[spec_df, on = "spectrum_id", nomatch = 0]
   ms2_list <- split(ms2_df, ms2_df$compound_id)
   
   log("Loaded MS2 compounds: %d", length(ms2_list))
   
-  ## Create compound_add if it does not exist
-  
   cspp_cols <- unique(conv$col_name)
   
   if (!DBI::dbExistsTable(con, "compound_add")) {
-    
     log("Creating compound_add table.")
     
-    comp_add <- data.table(
-      compound_id = unique(inp.x$compound_id)
+    comp_add <- data.table::data.table(
+      compound_id = unique(inp.x$compound_id),
+      GNPS = NA_character_[seq_along(unique(inp.x$compound_id))]
     )
     
-    ## keep GNPS column
-    comp_add[, GNPS := NA_character_]
-    
-    ## create one column per conversion in the cspp file
-    for (cl in cspp_cols) {
-      comp_add[, (cl) := NA_character_]
+    for (col in cspp_cols) {
+      comp_add[, (col) := NA_character_]
     }
-    
-    setcolorder(comp_add,
-                c("compound_id", "GNPS", cspp_cols))
-    
   } else {
-    
-    comp_add <- as.data.table(dbReadTable(con, "compound_add"))
+    comp_add <- data.table::as.data.table(
+      DBI::dbReadTable(con, "compound_add")
+    )
     comp_add[, compound_id := as.character(compound_id)]
     
-    ## add missing compounds
-    missing_ids <- setdiff(inp.x$compound_id,
-                           comp_add$compound_id)
-    
-    if (length(missing_ids) > 0) {
-      
-      log("Adding %d missing compound_ids to compound_add",
-          length(missing_ids))
-      
-      comp_add <- rbind(
-        comp_add,
-        data.table(compound_id = missing_ids),
+    missing_ids <- setdiff(inp.x$compound_id, comp_add$compound_id)
+    if (length(missing_ids) > 0L) {
+      log("Adding %d missing compound_ids to compound_add", length(missing_ids))
+      comp_add <- data.table::rbindlist(
+        list(comp_add, data.table::data.table(compound_id = missing_ids)),
+        use.names = TRUE,
         fill = TRUE
       )
     }
     
-    ## add missing conversion columns
-    missing_cols <- setdiff(cspp_cols,
-                            names(comp_add))
-    
-    if (length(missing_cols) > 0) {
-      
+    missing_cols <- setdiff(cspp_cols, names(comp_add))
+    if (length(missing_cols) > 0L) {
       log("Adding missing columns to compound_add: %s",
           paste(missing_cols, collapse = ", "))
-      
       comp_add[, (missing_cols) := NA_character_]
     }
   }
   
-  
-  
   if (reset) {
-    for (col in conv$col_name) {
-      if (col %in% names(comp_add)) {
-        comp_add[, (col) := NA_character_]
-      }
+    for (col in cspp_cols) {
+      comp_add[compound_id %in% experiment_ids, (col) := NA_character_]
     }
   }
   
   success <- character()
+  product_id <- function(entries) sub("^.*!!", "", entries)
   
   for (k in seq_len(nrow(conv))) {
-    
     log("Conversion %d/%d (%s)", k, nrow(conv), conv$type[k])
     
     res <- conv.CSPP_SQL(
@@ -250,67 +221,72 @@ cspp.tot_SQL <- function(sql_path, expid,
       min_common = min_common
     )
     
-    if (is.null(res) || nrow(res) == 0)
+    if (is.null(res) || nrow(res) == 0L) {
       next
+    }
     
-    res <- as.data.table(res)
+    res <- unique(
+      data.table::as.data.table(res),
+      by = c("COMPID.sub", "COMPID.prod")
+    )
     
-    res <- unique(res,
-                  by = c("COMPID.sub", "COMPID.prod"))
+    res[, mz_diff := round(abs(
+      unname(mz_by_id[as.character(COMPID.prod)]) -
+        unname(mz_by_id[as.character(COMPID.sub)])
+    ), 2)]
     
     res[, val := paste0(
       "!!", COMMON_IONS,
-      "!", round((FORW_IONS + REV_IONS)/2, 3),
-      "!", round((DOT_IONS + DOT_LOSS)/2, 3),
+      "!", round((FORW_IONS + REV_IONS) / 2, 3),
+      "!", round((DOT_IONS + DOT_LOSS) / 2, 3),
+      "!", DOT_IONS,
+      "!", DOT_LOSS,
+      "!", FORW_IONS,
+      "!", REV_IONS,
+      "!", FORW_LOSS,
+      "!", REV_LOSS,
+      "!", mz_diff,
       "!!", COMPID.prod
     )]
     
-    res_agg <- res[, .(
-      val = paste(unique(val), collapse = "|")
-    ),
-    by = COMPID.sub]
-    
-    res_agg[, sub_id := as.character(COMPID.sub)]
+    res_agg <- res[
+      , .(val = paste(unique(val), collapse = "|")),
+      by = .(sub_id = as.character(COMPID.sub))
+    ]
     
     col <- conv$col_name[k]
-    
-    if (!(col %in% names(comp_add)))
-      next
     
     comp_add[
       res_agg,
       on = .(compound_id = sub_id),
       (col) := {
         old <- get(col)
+        incoming <- i.val
         
-        combined <- ifelse(
-          is.na(old) | old == "",
-          val,
-          paste0(old, "|", val)
-        )
-        
-        sapply(strsplit(combined, "\\|"), function(x)
-          paste(unique(x), collapse = "|"))
+        vapply(seq_along(incoming), function(i) {
+          if (is.na(old[i]) || !nzchar(old[i])) {
+            return(incoming[i])
+          }
+          
+          old_entries <- strsplit(old[i], "|", fixed = TRUE)[[1L]]
+          new_entries <- strsplit(incoming[i], "|", fixed = TRUE)[[1L]]
+          keep <- !product_id(old_entries) %in% product_id(new_entries)
+          
+          paste(c(old_entries[keep], new_entries), collapse = "|")
+        }, character(1))
       }
     ]
     
     success <- c(success, col)
   }
   
-  ## Write (creates or replaces the table)
-  dbWriteTable(
-    con,
-    "compound_add",
-    comp_add,
-    overwrite = TRUE
-  )
+  DBI::dbWithTransaction(con, {
+    DBI::dbWriteTable(con, "compound_add", comp_add, overwrite = TRUE)
+  })
   
   log(
     "Successful conversions: %s",
-    if (length(success) == 0)
-      "none"
-    else
-      paste(unique(success), collapse = ", ")
+    if (length(success) == 0L) "none" else paste(unique(success), collapse = ", ")
   )
   
   invisible(comp_add)

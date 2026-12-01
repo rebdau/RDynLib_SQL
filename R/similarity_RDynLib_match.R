@@ -80,8 +80,8 @@
 #'   the target spectra.
 
 #'        
-#' @param threshold 'numeric(1)' the score threshold to select a best match, by 
-#'        default it is 0.8.
+#' @param threshold numeric(1) minimum spectral similarity score required
+#'   for a reference match to be retained. The default is 0.8.
 #'        
 #' @param ppm numeric(1) relative m/z tolerance, in parts per million (ppm).
 #'   When requirePrecursor = TRUE, it contributes to the precursor m/z
@@ -109,28 +109,118 @@
 #'   is applied.
 #'   
 #' @details
-#' The roles of ppm and tolerance depend on requirePrecursor and
-#' fragments_resolution.
+#' The roles of `ppm` and `tolerance` depend on `requirePrecursor` and
+#' `fragments_resolution`.
 #'
-#' When requirePrecursor = TRUE, ppm and tolerance are used to
+#' When `requirePrecursor = TRUE`, `ppm` and `tolerance` are used to
 #' pre-filter target spectra according to precursor m/z before spectral
 #' similarity is calculated. The relative and absolute tolerances are
 #' combined when determining the acceptable m/z difference.
 #'
-#' For fragments_resolution = "unit.resolution", fragment and neutral-loss
-#' m/z values are rounded to integer masses and matched exactly. Therefore,
-#' ppm and tolerance affect precursor matching, when requested, but do
+#' For `fragments_resolution = "unit.resolution"`, fragment and neutral-loss
+#' masses are rounded to integers and matched exactly. Therefore,
+#' `ppm` and `tolerance` affect precursor matching, when requested, but do
 #' not affect fragment matching.
 #'
-#' For fragments_resolution = "high.resolution", ppm and tolerance
-#' are used for fragment peak matching. If requirePrecursor = TRUE, the
-#' same ppm and tolerance values are also used for precursor m/z
-#' matching.
-#'   
-#' @return
+#' For `fragments_resolution = "high.resolution"`, `ppm` and `tolerance`
+#' are used for fragment peak matching. If `requirePrecursor = TRUE`, the
+#' same tolerance values are also used for precursor m/z matching.
 #'
-#' a matrix with the target and the query matches spectraData, the score, and 
-#' the number of matched peaks.
+#' @section Unit-resolution spectral matching:
+#'
+#' Fragment m/z values are rounded to integer masses. When several peaks
+#' have the same m/z after rounding, only the peak with the highest
+#' intensity is retained.
+#'
+#' Fragment ions with identical rounded m/z values are matched first.
+#' Subsequently, common neutral losses are identified among the remaining
+#' unmatched fragment ions in both spectra. Neutral losses are calculated
+#' from the precursor m/z and the rounded fragment m/z values and are
+#' themselves rounded to integer masses.
+#'
+#' The resulting matched peak pairs thus include both common fragment
+#' ions and additional common neutral losses. Fragment ions already
+#' matched based on their m/z values are not considered again for
+#' neutral-loss matching.
+#'
+#' At least two matched peak pairs are required to calculate a non-zero
+#' similarity score.
+#'
+#' @section Spectral similarity scoring:
+#'
+#' For unit-resolution spectra, spectral similarity is calculated using
+#' a weighted symmetric dot product. Fragment intensities are weighted
+#' according to `intensity^3 * mz^0.6`.
+#'
+#' Both the numerator and the normalization terms are calculated using
+#' only the matched peak pairs. Consequently, the score reflects the
+#' similarity of the weighted intensity distributions of the shared
+#' fragmentation pattern, rather than the similarity of the complete
+#' spectra.
+#'
+#' Unmatched fragment ions do not penalize the similarity score.
+#' A high similarity score may therefore be obtained even when only
+#' a small number of peak pairs are matched. The similarity score
+#' should always be interpreted together with the number of matched
+#' peak pairs.
+#'
+#' This scoring approach may be useful for exploring shared fragmentation
+#' patterns between structurally related compounds, including comparisons
+#' across different MS levels.
+#'
+#' For high-resolution spectra, peak matching and similarity scoring
+#' are performed using the GNPS peak mapping and scoring functions
+#' (`joinPeaksGnps` and `MsCoreUtils::gnps`).
+#'
+#' @section Best-match selection:
+#'
+#' Reference matches with a similarity score greater than or equal to
+#' `threshold` are retained. Similarity scores are rounded to three
+#' decimal places before best-match selection.
+#'
+#' The best reference match is selected based on the highest similarity
+#' score. In the case of identical scores, the match with the highest
+#' number of matched peak pairs is retained. If both criteria are
+#' identical, the first match is retained.
+#'
+#' Best-match selection is performed by grouping query spectra using
+#' the available `dataOrigin` and `acquisitionNum` metadata variables.
+#' When these variables uniquely identify individual query spectra,
+#' one best reference match is returned per matched query spectrum.
+#'
+#' Apart from the minimum of two matched peak pairs required to obtain
+#' a non-zero score for unit-resolution spectra, no minimum matched-peaks
+#' threshold is applied before best-match selection.
+#'
+#' @section Modular spectral matching and scoring:
+#'
+#' The spectral matching procedure builds upon the modular
+#' infrastructure of MetaboAnnotation, which separates peak mapping
+#' (`MAPFUN`) from similarity scoring (`FUN`).
+#'
+#' The DynLib unit-resolution matching and scoring functions illustrate
+#' how customized peak mapping strategies and spectral similarity
+#' metrics can be implemented within the R for Mass Spectrometry
+#' ecosystem.
+#'
+#' This modular architecture facilitates the development and evaluation
+#' of alternative spectral matching and scoring approaches, including
+#' methods specifically designed for structural annotation and
+#' comparisons across different MS levels.
+#'
+#' Alternative mapping and scoring functions can be tested directly
+#' using [MetaboAnnotation::CompareSpectraParam()].
+#'
+#'#' @return
+#' A `data.frame` containing one best reference match per matched query
+#' spectrum, together with query and reference spectral metadata,
+#' compound and spectrum identifiers, the spectral similarity score
+#' (`score`), and the number of matched peak pairs (`matched_peaks_count`).
+#'
+#' The `matched_peaks_count` includes both common fragment ions and
+#' additional matches based on common neutral losses.
+#' Fragment ions already matched based on their m/z values are not
+#' counted again through neutral-loss matching.
 #'
 #' @import BiocParallel
 #' @import Spectra
