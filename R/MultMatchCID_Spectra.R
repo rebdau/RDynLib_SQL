@@ -1,3 +1,4 @@
+
 #' @title Match spectra of a compound against a DynLib spectral database
 #'
 #' @description
@@ -287,7 +288,7 @@ MultMatchCID_Spectra <- function(
     unique(msLevel(query_sps))
   )
   
-  if (is.null(msLevel_query)) {
+  if (is.null(ms_level_query)) {
     
     if (length(available_ms_query) > 1) {
       
@@ -301,18 +302,18 @@ MultMatchCID_Spectra <- function(
         default = as.character(available_ms_query[1])
       )
       
-      msLevel_query <- as.numeric(
+      ms_level_query <- as.numeric(
         trimws(strsplit(sel, ",")[[1]])
       )
       
     } else {
       
-      msLevel_query <- available_ms_query
+      ms_level_query <- available_ms_query
     }
   }
   
   
-  if (!all(msLevel_query %in% available_ms_query)) {
+  if (!all(ms_level_query %in% available_ms_query)) {
     
     stop(sprintf(
       "Invalid query MS level(s). Available MS levels for this compound: %s",
@@ -322,7 +323,7 @@ MultMatchCID_Spectra <- function(
   
   
   query_sps <- query_sps[
-    msLevel(query_sps) %in% msLevel_query
+    msLevel(query_sps) %in% ms_level_query
   ]
   
   if (length(query_sps) == 0)
@@ -465,7 +466,7 @@ MultMatchCID_Spectra <- function(
     
     if (
       length(available_ms_target) > 1 &&
-      !all(msLevel_query %in% available_ms_target)
+      !all(ms_level_query %in% available_ms_target)
     ) {
       
       sel <- rstudioapi::showPrompt(
@@ -484,7 +485,7 @@ MultMatchCID_Spectra <- function(
       
     } else {
       
-      ms_level_target <- msLevel_query
+      ms_level_target <- ms_level_query
     }
   }
   

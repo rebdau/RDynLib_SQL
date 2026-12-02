@@ -1,105 +1,90 @@
-#' @title Interactively annotate and update compound names in an SQLite database
+#' @title Interactively annotate a compound in an SQLite database
 #'
 #' @description
+#' Prompts the user to construct a structured compound name and choose its
+#' annotation status. After confirmation, the function saves both values
+#' to the corresponding row of \code{ms_compound}.
 #'
-#' `EnterName_SQL()` interactively constructs a structured compound name based on
-#' user input and updates the corresponding entry in the \code{ms_compound}
-#' table of an SQLite database.
-#' 
 #' @details
+#' This function requires an interactive R session. It displays the current
+#' compound name, annotation status, and metadata before prompting for a
+#' new name. The structured name incorporates annotator initials, a
+#' structural confidence code (ID, AN, KA, or PU), and any applicable
+#' modifiers for adducts, isotopic labeling, in-source fragments,
+#' odd-electron ions, ion-neutral complexes, or molecular substructures.
 #'
-#' The function reads the \code{ms_compound} table from a given SQLite database
-#' and retrieves the compound associated with the provided compound identifier.
-#' The current annotation metadata are displayed to the user, who is then guided
-#' through a sequence of interactive prompts to construct a standardized compound
-#' name.
+#' The user selects \code{"curated"} or \code{"provisional"} independently
+#' of the structural confidence code. The function stores the selection
+#' in \code{ms_compound.annotation_status}. The status \code{"missing"}
+#' is reserved for compounds without a valid name.
 #'
-#' The name construction includes:
-#' \itemize{
-#'   \item annotator initials,
-#'   \item structural confidence level (ID, AN, KA, PU),
-#'   \item buffer adducts and isotopic labeling,
-#'   \item in-source fragments and odd-electron ions,
-#'   \item ion–neutral complexes (dimers or heteromers),
-#'   \item indication whether the name refers to a molecular substructure,
-#'   \item formula corresponds to the detected ion(feature).
-#' }
+#' The user may also enter the formula of the detected ion, the SMILES
+#' representation of the assigned neutral compound, and the mass deviation
+#' in ppm. Leaving an optional field blank preserves its current value.
 #'
-#' Optionally, the user may also update additional metadata such as the molecular
-#' formula of the detected ion, the SMILES representation of the neutral compound
-#' assigned to the feature, and ppm mass deviation. After user confirmation, 
-#' the function updates the database directly using SQL queries.
-#' Only fields explicitly provided by the user are modified.
+#' If the \code{annotation_status} column is absent, the function creates
+#' and initializes it before displaying the prompts. The migration can
+#' therefore take effect even if the user declines confirmation.
 #'
-#' @param data_path `character(1)`
-#'   Path to the SQLite database file containing the \code{ms_compound} table.
-#'
-#' @param CoMPID `numeric(1)`
-#'   Unique compound identifier corresponding to
+#' @param data_path \code{character(1)}. Path to the SQLite database file
+#'   containing the \code{ms_compound} table.
+#' @param CoMPID \code{numeric(1)}. Unique compound identifier in
 #'   \code{ms_compound.compound_id}.
 #'
-#' @return
-#' Invisibly returns \code{TRUE} if the database entry was successfully updated.
-#' If the user aborts the confirmation step, the function returns \code{NULL}
-#' and no changes are written to the database.
+#' @return Invisibly returns \code{TRUE} after a successful update, or
+#'   \code{NULL} if the user declines confirmation. The entered annotation
+#'   and metadata are saved only after confirmation.
 #'
-#' @importFrom DBI dbConnect
-#'
-#' @importFrom DBI dbDisconnect
-#'
-#' @importFrom DBI dbGetQuery
-#'
-#' @importFrom DBI dbExecute
-#'
-#' @importFrom RSQLite SQLite
-#'
-#' @author Ahlam Mentag
-#'
+#' @author Ahlam Mentag, Rebecca Dauwe
 #' @export
-EnterName_SQL <- function(data_path, CoMPID){
+EnterName_SQL <- function(data_path, CoMPID) {
+  if (!interactive()) {
+    stop("EnterName_SQL() requires an interactive R session.")
+  }
   
-  # connect to database
-  data_con <- dbConnect(SQLite(), data_path)
-  on.exit(dbDisconnect(data_con), add = TRUE)
+  # Open the database and migrate the schema if needed.
+  data_con <- DBI::dbConnect(RSQLite::SQLite(), data_path)
+  on.exit(DBI::dbDisconnect(data_con), add = TRUE)
+  .ensure_annotation_status_SQL(data_con)
   
-  # read compound
-  cmp_data <- dbGetQuery(
+  # Read the compound and its current annotation status.
+  cmp_data <- DBI::dbGetQuery(
     data_con,
-    paste0("SELECT * FROM ms_compound WHERE compound_id = ", as.integer(CoMPID))
+    "
+  SELECT compound_id, expid, name, annotation_status, formula,
+         mass_measured, ppm_deviation, retention_time, smiles
+  FROM ms_compound
+  WHERE CAST(compound_id AS TEXT) = ?
+  ",
+    params = list(as.character(CoMPID))
   )
   
-  if (nrow(cmp_data) == 0) {
+  if (nrow(cmp_data) == 0L) {
     stop("No compound found for compound_id = ", CoMPID)
   }
   
-  CmpCSV <- cmp_data[, c(
-    "retention_time", "mass_measured", "compound_id",
-    "expid", "name", "smiles", "nodename", "formula",
-    "ppm_deviation"
-  )]
-  
-  dbkey <- 1L
-  ## print current information
   cat("Currently, this info for your compound is present:\n")
-  cat("COMPID: ", CmpCSV[dbkey, "compound_id"], "\n")
-  cat("COMPNAME: ", CmpCSV[dbkey, "name"], "\n")
-  cat("FORMULA: ", CmpCSV[dbkey, "formula"], "\n")
-  cat("MASS_MEASURED: ", CmpCSV[dbkey, "mass_measured"], "\n")
-  cat("PPM_DEVIATION: ", CmpCSV[dbkey, "ppm_deviation"], "\n")
-  cat("RETENTION_TIME: ", CmpCSV[dbkey, "retention_time"], "\n")
-  cat("EXPID: ", CmpCSV[dbkey, "expid"], "\n")
-  cat("SMILES: ", CmpCSV[dbkey, "smiles"], "\n\n")
+  cat("COMPID: ", cmp_data$compound_id, "\n")
+  cat("COMPNAME: ", cmp_data$name, "\n")
+  cat("ANNOTATION_STATUS: ", cmp_data$annotation_status, "\n")
+  cat("FORMULA: ", cmp_data$formula, "\n")
+  cat("MASS_MEASURED: ", cmp_data$mass_measured, "\n")
+  cat("PPM_DEVIATION: ", cmp_data$ppm_deviation, "\n")
+  cat("RETENTION_TIME: ", cmp_data$retention_time, "\n")
+  cat("EXPID: ", cmp_data$expid, "\n")
+  cat("SMILES: ", cmp_data$smiles, "\n\n")
   
-  # user initials
+  # User initials.
   rm_sel <- ""
-  while (rm_sel == "")
-    rm_sel <- toupper(readline("Initials first and last name: "))
+  while (rm_sel == "") {
+    rm_sel <- toupper(trimws(readline("Initials first and last name: ")))
+  }
   
-  if (nchar(rm_sel) != 2) {
+  if (nchar(rm_sel) != 2L) {
     stop("Initials must be exactly 2 characters.")
   }
   
-  # confidence level
+  # Structural confidence.
   cat(
     "Info regarding structural confidence of the given name:\n",
     "ID = identified via NMR or spiking of standard\n",
@@ -109,24 +94,48 @@ EnterName_SQL <- function(data_path, CoMPID){
   )
   
   rm_sel1 <- ""
-  while (rm_sel1 == "")
-    rm_sel1 <- toupper(readline("Structural confidence level: "))
+  while (rm_sel1 == "") {
+    rm_sel1 <- toupper(trimws(readline("Structural confidence level: ")))
+  }
   
-  if (nchar(rm_sel1) != 2) {
+  if (nchar(rm_sel1) != 2L) {
     stop("Structural confidence level must be exactly 2 characters.")
   }
   rm_sel1 <- paste0(rm_sel1, " ")
   
-  # compound name
-  cat("For the following name, replace comma by underscore and primes by 'pr'\n")
-  rm_sel2 <- ""
-  while (rm_sel2 == "")
-    rm_sel2 <- tolower(readline("Name: "))
+  # Validate the name before adding initials and modifiers.
+  cat("For the following name, replace commas with underscores and primes with 'pr'.\n")
   
+  repeat {
+    rm_sel2 <- tolower(trimws(
+      readline("Name: "),
+      whitespace = "[\\h\\v]"
+    ))
+    
+    if (!rm_sel2 %in% c("", "null", "na", "n/a") &&
+        !startsWith(rm_sel2, "!")) {
+      break
+    }
+    
+    message("Enter a compound name without a leading '!'.")
+  }
   rm_sel2 <- paste0(rm_sel2, " ")
   
-  # modifiers
-  rm_sel3 <- substr(toupper(readline("Adduct (enter if none): ")), 1, 4)
+  # Let the user choose the annotation status independently of confidence.
+  repeat {
+    annotation_status <- tolower(trimws(
+      readline("Annotation status (curated/provisional): ")
+    ))
+    
+    if (annotation_status %in% c("curated", "provisional")) {
+      break
+    }
+    
+    message("Please enter 'curated' or 'provisional'.")
+  }
+  
+  # Name modifiers
+  rm_sel3 <- substr(toupper(readline("Adduct (enter if none): ")), 1L, 4L)
   if (rm_sel3 != "") rm_sel3 <- paste0(rm_sel3, " ")
   
   rm_sel4 <- readline("Isotope (enter if none): ")
@@ -144,46 +153,47 @@ EnterName_SQL <- function(data_path, CoMPID){
   rm_sel9 <- readline("Ion-neutral complex? (enter if no): ")
   if (rm_sel9 != "") rm_sel9 <- "ADD "
   
-  ## part-of-molecule flag
   rm_sel7 <- readline("Is the name referring to part of the molecule? (y/n): ")
   
-  if (tolower(rm_sel7) == "n") {
-    rmsl <- paste0(
-      rm_sel2, rm_sel6, rm_sel5, rm_sel3,
-      rm_sel9, rm_sel8, rm_sel4, rm_sel1, rm_sel
-    )
-  } else {
-    rmsl <- paste0(
-      "[", rm_sel2, rm_sel6, rm_sel5, rm_sel3,
-      rm_sel9, rm_sel8, rm_sel4, rm_sel1, rm_sel, "]"
-    )
+  rmsl <- paste0(
+    rm_sel2, rm_sel6, rm_sel5, rm_sel3,
+    rm_sel9, rm_sel8, rm_sel4, rm_sel1, rm_sel
+  )
+  if (tolower(rm_sel7) != "n") {
+    rmsl <- paste0("[", rmsl, "]")
   }
   
-  # optional metadata
-  formul <- gsub(" ", "", toupper(readline("Formula (enter if none): ")), fixed = TRUE)
+  # Optional metadata.
+  formul <- gsub(
+    " ", "", toupper(readline("Formula (enter if none): ")),
+    fixed = TRUE
+  )
   smiles <- readline("SMILES (enter if none): ")
-  ppm    <- readline("PPM deviation (enter if none): ")
+  ppm <- readline("PPM deviation (enter if none): ")
   
-  # summary
   cat("\nNew data to be entered:\n")
   cat("COMPNAME: ", rmsl, "\n")
+  cat("ANNOTATION_STATUS: ", annotation_status, "\n")
   cat("FORMULA: ", formul, "\n")
   cat("PPM_DEVIATION: ", ppm, "\n")
   cat("SMILES: ", smiles, "\n")
   
-  SATIS <- readline("Are you satisfied? Type 'yes' to confirm: ")
+  confirmation <- tolower(trimws(
+    readline("Are you satisfied? Type 'yes' to confirm: ")
+  ))
   
-  if (tolower(SATIS) != "yes") {
-    message(
-      "Oops! Looks like you made a mistake.\n",
-      "Call EnterName_SQL(data_path, CoMPID) again."
-    )
+  if (confirmation != "yes") {
+    message("Update cancelled.")
     return(invisible(NULL))
   }
   
-  # build SQL update
-  update_fields <- c("name = :name")
-  params <- list(name = rmsl, compound_id = as.integer(CoMPID))
+  # Save the name and status together.
+  update_fields <- c("name = :name", "annotation_status = :annotation_status")
+  params <- list(
+    name = rmsl,
+    annotation_status = annotation_status,
+    compound_id = cmp_data$compound_id
+  )
   
   if (formul != "") {
     update_fields <- c(update_fields, "formula = :formula")
@@ -204,9 +214,11 @@ EnterName_SQL <- function(data_path, CoMPID){
     " WHERE compound_id = :compound_id"
   )
   
-  dbExecute(data_con, sql, params = params)
+  updated <- DBI::dbExecute(data_con, sql, params = params)
+  if (updated == 0L) {
+    stop("Compound no longer exists for compound_id = ", CoMPID)
+  }
   
   message("ms_compound successfully updated for compound_id = ", CoMPID)
-  
   invisible(TRUE)
 }
