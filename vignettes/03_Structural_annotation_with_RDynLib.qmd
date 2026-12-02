@@ -64,16 +64,19 @@ We first specify the paths to the downloaded databases.
 #| results: "hide"
 #| warning: false
 
+# Directory containing the downloaded databases
+destdir <- here::here("data")
+
 # Maize reference databases
-maize_ftneg   <- file.path("maize_ftneg.sqlite")
-maize_qtofneg <- file.path("maize_qtofneg.sqlite")
+maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
+maize_qtofneg <- file.path(destdir, "maize_qtofneg.sqlite")
 
 # Flax reference database 
-hdg_ftneg     <- file.path("hdg_ftneg.sqlite")
+hdg_ftneg     <- file.path(destdir, "hdg_ftneg.sqlite")
 
 # Flax query databases
-flax_ftneg    <- file.path("flax_ftneg.sqlite")
-flax_qtofneg  <- file.path("flax_qtofneg.sqlite")
+flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
+flax_qtofneg  <- file.path(destdir, "flax_qtofneg.sqlite")
 ```
 
 Verify that all required databases have been downloaded.

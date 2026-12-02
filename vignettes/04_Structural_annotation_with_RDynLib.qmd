@@ -1549,13 +1549,13 @@ data.frame(
 
 These sets of matched compounds will subsequently be compared with the FTneg–QTOFneg alignment results to investigate the overlap between the two analytical platforms and assess the consistency of spectral matching results across datasets.
 
-# Combining spectral matching results across analytical platforms
+## Combining spectral matching results across analytical platforms
 
 The alignment of chromatographic features between the flax seed FTneg and QTOFneg DynLib databases is performed in the `03_Cross_experiment_feature_alignment.qmd` workflow.
 
 Here, we use the resulting alignment to investigate the complementarity of FT-MSⁿ and QTOF-MS/MS spectral data for metabolite structural annotation.
 
-## Importing alignment results
+### Importing alignment results
 
 ```{r}
 assoc_path <- here("data", "flax_qtn_ftn_align.txt")
@@ -1571,7 +1571,7 @@ head(assoc)
 nrow(assoc)
 ```
 
-## Comparing spectral matching results
+### Comparing spectral matching results
 
 Using the sets of compound identifiers retained from the DynLib and GNPS spectral similarity searches, we determine whether aligned compounds yielded spectral matches in one or both datasets.
 
@@ -1643,7 +1643,7 @@ subset(assoc, qt_id %in% qt_only)
 Alignment of the FTneg and QTOFneg experiments revealed the complementarity of the two acquisition methods. Among the 30 aligned compound pairs, three QTOFneg compounds yielded high-scoring spectral matches exclusively from QTOF MS/MS spectra, whereas three FTneg compounds yielded high-scoring matches exclusively from ion-trap MS2 or MS3 spectra. Notably, no aligned compound pair exhibited high-scoring spectral matches in both datasets. These results highlight the complementary annotation capabilities of FT-MSⁿ and QTOF-MS/MS, suggesting that combining both acquisition methods can improve spectral annotation coverage.
 
 TODO: Update number with revised selection criteria
-
+# Extending the in-house DynLib database
 # Compound-specific spectral similarity searching against DynLib
 
 While `similarity_RDynLib_match()` performs batch spectral similarity searches between two spectral datasets, `MultMatchCID_Spectra()` allows a more detailed investigation of the fragmentation spectra associated with a selected compound.
@@ -1773,7 +1773,7 @@ plotMSn(
     ftflax_maize_hdg_sql,
     compound_id = query_compound_id,
     prcx = 0.6,
-    thr_int = 0,
+    thr_int = 0.5,
     label_peaks = TRUE,
     thr_label = 5,
     digits = 0,
@@ -1789,7 +1789,7 @@ plotMSn(
     ftflax_maize_hdg_sql,
     compound_id = target_compound_id,
     prcx = 0.6,
-    thr_int = 0,
+    thr_int = 0.5,
     label_peaks = TRUE,
     thr_label = 5,
     digits = 0,
@@ -1812,6 +1812,11 @@ The structural annotation and the evidence supporting the assignments are subseq
 
 REVISED TILL HERE
 # Compound annotation in RDynLib
+## Provisional compound annotation
+### Assigning provisional compound names based on stored spectral matches
+### Transferring compound annotations between aligned databases
+### Assigning provisional compound names based on CSPPs
+## Curated compound annotation
 
 ## Add provisional names from stored matches
 

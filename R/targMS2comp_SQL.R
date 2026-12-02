@@ -1,11 +1,15 @@
-#' @title Compare MS/MS spectra of two compounds and compute CSPP similarity metrics
+#' @title Compare MS2 spectra of two compounds
 #'
 #' @description
-#' targMS2comp_SQL() retrieves MS/MS spectra for two compounds from a SQLite
-#' database and computes CSPP similarity metrics based on fragment ion and
-#' neutral loss comparisons.
+#' Compares MS2 spectra associated with two compounds and computes
+#' spectral similarity metrics based on shared fragment ions and
+#' neutral losses.
 #'
 #' @details
+#' The function compares one MS2 spectrum per compound. If multiple
+#' spectra are available for the selected spectrum type, the spectrum
+#' with the lowest spectrum_id is retained for each compound.
+#' 
 #' The function extracts one MS/MS spectrum (MS level 2) for each compound from
 #' the \code{msms_spectrum} table and retrieves the corresponding fragment peaks
 #' from the \code{msms_spectrum_peak} table.
@@ -24,25 +28,23 @@
 #' @param compid2 `Integer(1)` compound identifier corresponding to the
 #'   product compound.
 #'
-#' @param data_con `DBIConnection` to an open SQLite database containing
-#'   MS/MS spectra and fragment peak data.
+#' @param ms2_split List of MS2 peak data grouped by compound identifier,
+#'   containing spectrum_id, mz, intensity and precursor_mz columns.
 #'
 #' @param IntThres `Numeric(1)` minimum fragment ion intensity threshold.
 #'   Only peaks with intensity greater than or equal to this value are considered
 #'   during similarity calculations. Default values typically depend on the
 #'   instrument type (e.g. \code{100} for FTMS or \code{5} for QTOF data).
+#'   
+#' @param mz_tol Numeric. Absolute mass tolerance (Da) for matching
+#'   fragment ions and neutral losses. Defaults to 0.3.
 #'
-#' @return
-#' A `data.frame` containing CSPP similarity metrics for the compound pair.
-#' The returned columns include precursor and product compound identifiers,
-#' precursor masses, number of filtered fragment ions, counts of common ions
-#' and neutral losses, dot product similarity scores, and forward/reverse match
-#' ratios.
+#' @return A data.frame containing the compound identifiers,
+#'   counts of common fragment ions and neutral losses, dot product
+#'   similarity scores, and forward/reverse match ratios.
+#'   Returns NULL if no valid spectral comparison is possible.
 #'
-#' If no MS/MS spectra or valid fragment peaks are found for either compound,
-#' the function returns \code{NULL}.
-#'
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #'
 #' @export
 targMS2comp_SQL <- function(compid1,
@@ -60,9 +62,23 @@ targMS2comp_SQL <- function(compid1,
   if (is.null(ms2_sub) || is.null(ms2_prod)) return(NULL)
   if (nrow(ms2_sub) == 0 || nrow(ms2_prod) == 0) return(NULL)
   
-  required <- c("mz", "intensity", "precursor_mz")
+  required <- c("spectrum_id", "mz", "intensity", "precursor_mz")
   if (!all(required %in% names(ms2_sub)) ||
       !all(required %in% names(ms2_prod))) return(NULL)
+  
+  # If multiple spectra are available, retain the one
+  # with the lowest spectrum_id for each compound
+  ms2_sub <- ms2_sub[
+    ms2_sub$spectrum_id == min(as.numeric(ms2_sub$spectrum_id)),
+    , drop = FALSE
+  ]
+  
+  ms2_prod <- ms2_prod[
+    ms2_prod$spectrum_id == min(as.numeric(ms2_prod$spectrum_id)),
+    , drop = FALSE
+  ]
+  
+ 
   
   precursor1 <- as.numeric(ms2_sub$precursor_mz[1])
   precursor2 <- as.numeric(ms2_prod$precursor_mz[1])

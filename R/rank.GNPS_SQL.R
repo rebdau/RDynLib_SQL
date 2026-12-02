@@ -1,11 +1,13 @@
 #' @title Rank GNPS-like MS/MS relationships and update a GNPS annotation table.
 #'
 #' @description
-#'  This function ranks MS/MS relationships produced by GNPS-style spectral
-#'  comparisons, based (i) on the average of the numbers
-#'  of common product ions and common neutral losses and (ii) on the average 
-#'  of the dot products obtained for the common product ions and for the common.
-#'
+#' Ranks GNPS-like spectral relationships using the sum of the
+#' fragment ion and neutral loss dot product similarity scores,
+#' each weighted by the corresponding number of matched peaks.
+#' The five highest-ranking relationships are retained per
+#' query compound and stored together with their similarity
+#' metrics and observed m/z differences.
+#' 
 #' @param gnps.df Data frame containing GNPS-style MS/MS comparison results.
 #'   Expected to include columns for compound IDs, ion counts, dot products,
 #'   and forward/reverse similarity metrics.
@@ -20,6 +22,8 @@
 #' @return
 #' A data frame corresponding to the updated GNPS annotation table.
 #'
+#' @author Rebecca Dauwe, Ahlam Mentag
+
 rank.GNPS_SQL <- function(gnps.df, gnps_add, inp.x) {
   gnps.df$scor <- gnps.df$COMMON_IONS * gnps.df$DOT_IONS +
     gnps.df$COMMON_LOSS * gnps.df$DOT_LOSS

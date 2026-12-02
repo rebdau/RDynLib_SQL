@@ -3,10 +3,19 @@
 #' @description Follow outgoing edges from the selected compound and plot
 #'   the resulting local network for each network type.
 #'
-#' @param net.lst List of networks. Each network contains a node table
-#'   followed by an edge table.
+#' @param net.lst A network or a list of networks returned by
+#'   \code{net.addit_SQL()}. The network type (CSPP or GNPS)
+#'   is automatically detected.
 #' @param dbkey Compound ID of the starting node.
-#' @param nr_of_seq Maximum number of outgoing edge steps from `dbkey`.
+#' @param nr_of_seq Maximum number of successive edge steps
+#'   from the selected compound.
+#' @param direction Character string specifying the direction of CSPP network
+#'   exploration: "outgoing", "incoming", or "both". Defaults to "outgoing".
+#'   GNPS-like networks are undirected and not affected by this argument.
+#' @param show_edge_labels Logical. Whether to display edge labels,
+#'   corresponding to biochemical conversion codes for CSPP networks
+#'   and the associated edge labels for GNPS-like networks.
+#'   Defaults to TRUE.
 #' @param output_png Optional path for saving both panels to a PNG.
 #' @param png_width,png_height PNG dimensions in pixels.
 #' @param png_res PNG resolution in pixels per inch.
@@ -15,7 +24,7 @@
 #'   contains the plotted node table followed by the plotted edge table.
 #'   Panels with no graph return two zero-row tables.
 #'
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #' @import igraph
 #' @import scales
 #' @importFrom data.table as.data.table
@@ -26,7 +35,22 @@ Local.net_SQL <- function(net.lst,
                           output_png = NULL,
                           png_width = 6000,
                           png_height = 3000,
-                          png_res = 200) {
+                          png_res = 200,
+                          vertex_size = 8,
+                          label_size = 0.5,
+                          edge_label_size = 0.4,
+                          direction = c("outgoing", "incoming", "both"),
+                          show_edge_labels = TRUE) {
+  
+  direction <- match.arg(direction)
+  
+  # Convert a single network into a list of networks
+  if (is.list(net.lst) &&
+      length(net.lst) == 2L &&
+      all(vapply(net.lst, is.data.frame, logical(1)))) {
+    net.lst <- list(net.lst)
+  }
+  
   if (!is.null(output_png)) {
     png(output_png, width = png_width, height = png_height, res = png_res)
     on.exit({
@@ -35,9 +59,10 @@ Local.net_SQL <- function(net.lst,
     }, add = TRUE)
   }
   
-  old_par <- par(no.readonly = TRUE)
+  # Adapt the number of plotting panels to the number of networks
+  old_par <- par(c("mfrow", "mar"))
   on.exit(par(old_par), add = TRUE, after = FALSE)
-  par(mfrow = c(1, 2), mar = c(3, 1, 4, 1))
+  par(mfrow = c(1, length(net.lst)), mar = c(1, 1, 2, 1))
   
   dbkey <- as.character(dbkey)
   local_net <- net.lst
@@ -47,6 +72,42 @@ Local.net_SQL <- function(net.lst,
     nodes.net <- as.data.table(current_net[[1]])
     edges.net <- as.data.table(current_net[[2]])
     
+    # Determine network type
+    if ("mz_diff_label" %in% names(edges.net)) {
+      net_type <- "GNPS"
+    } else if (!is.null(names(net.lst)) &&
+               names(net.lst)[k] %in% c("CSPP", "GNPS")) {
+      net_type <- names(net.lst)[k]
+    } else if ("conv.type" %in% names(edges.net)) {
+      net_type <- "CSPP"
+    } else {
+      stop("Unable to determine network type.")
+    }
+    
+    # GNPS-like networks are undirected
+    exploration_direction <- if (net_type == "GNPS") {
+      "both"
+    } else {
+      direction
+    }
+    names(local_net)[k] <- net_type
+    plot_title <- paste(net_type, "Network")
+    
+    # Support edge tables returned directly by net.addit_SQL()
+    if ("normalized_coverage_weighted_fragment_count" %in% names(edges.net)) {
+      edges.net[, common.nr.rel := normalized_coverage_weighted_fragment_count]
+    }
+    
+    if ("score" %in% names(edges.net)) {
+      edges.net[, ave.dot := score]
+      edges.net[, dot.rel := round(score * 8)]
+    }
+    
+    if ("mz_diff_label" %in% names(edges.net)) {
+      edges.net[, conv.type := mz_diff_label]
+    }
+    
+    # Standardize compound identifiers
     nodes.net[, compound_id := as.character(compound_id)]
     edges.net[, compid.sub := as.character(compid.sub)]
     edges.net[, compid.prod := as.character(compid.prod)]
@@ -84,11 +145,33 @@ Local.net_SQL <- function(net.lst,
     visited_nodes <- dbkey
     
     for (i in seq_len(nr_of_seq)) {
-      idx <- which(edges.net$compid.sub %in% current)
+      
+      idx <- switch(
+        exploration_direction,
+        outgoing = which(edges.net$compid.sub %in% current),
+        incoming = which(edges.net$compid.prod %in% current),
+        both = which(
+          edges.net$compid.sub %in% current |
+            edges.net$compid.prod %in% current
+        )
+      )
+      
       if (length(idx) == 0L) break
       
       visited_edges <- c(visited_edges, idx)
-      new_nodes <- setdiff(unique(edges.net$compid.prod[idx]), visited_nodes)
+      
+      new_nodes <- switch(
+        exploration_direction,
+        outgoing = edges.net$compid.prod[idx],
+        incoming = edges.net$compid.sub[idx],
+        both = c(
+          edges.net$compid.sub[idx],
+          edges.net$compid.prod[idx]
+        )
+      )
+      
+      new_nodes <- setdiff(unique(new_nodes), visited_nodes)
+      
       if (length(new_nodes) == 0L) break
       
       visited_nodes <- c(visited_nodes, new_nodes)
@@ -146,7 +229,7 @@ Local.net_SQL <- function(net.lst,
     net <- graph_from_data_frame(
       d = as.data.frame(edges.netloc),
       vertices = as.data.frame(nodes.netloc),
-      directed = TRUE
+      directed = (net_type == "CSPP")
     )
     
     set.seed(42)
@@ -171,7 +254,7 @@ Local.net_SQL <- function(net.lst,
     v_colors <- ifelse(V(net)$name == dbkey, seed_color, product_color)
     
     ave_dot_power <- as.numeric(edges.netloc$ave.dot) ^ 3
-    edge_width <- rescale(ave_dot_power, to = c(1, 14))
+    edge_width <- rescale(ave_dot_power, to = c(1, 5))
     edge_alpha <- rescale(ave_dot_power, to = c(0.15, 0.95))
     edge_colors <- vapply(
       edge_alpha,
@@ -191,8 +274,7 @@ Local.net_SQL <- function(net.lst,
       }
     )
     
-    plot_title <- if (k == 1L) "CSPP Network" else "GNPS Network"
-    
+
     plot(
       net,
       layout = lay,
@@ -201,28 +283,28 @@ Local.net_SQL <- function(net.lst,
       ylim = c(-10, 10),
       vertex.color = v_colors,
       vertex.frame.color = "deeppink4",
-      vertex.frame.width = 3,
+      vertex.frame.width = 1,
       vertex.size = vertex_size,
       vertex.label = V(net)$name,
-      vertex.label.cex = 1.1,
+      vertex.label.cex = label_size,
       vertex.label.color = "black",
-      vertex.label.font = 2,
+      vertex.label.font = 1,
       edge.label.dist = 1.5,
       edge.color = edge_colors,
       edge.width = edge_width,
-      edge.arrow.size = 1.2,
-      edge.arrow.width = 3,
+      edge.arrow.size = 0.5,
+      edge.arrow.width = 1.5,
       edge.curved = edge_curve,
-      edge.label = edge_labels,
-      edge.label.cex = 0.9,
+      edge.label = if (show_edge_labels) edge_labels else NA,
+      edge.label.cex = edge_label_size,
       edge.label.color = "black",
-      edge.label.font = 2,
+      edge.label.font = 1,
       main = plot_title
     )
     
     legend(
       "bottomright",
-      legend = c("Seed / substrate compound", "Product compounds"),
+      legend = c("Selected compound", "Connected compounds"),
       pt.bg = c(seed_color, product_color),
       col = "deeppink4",
       pch = 21,

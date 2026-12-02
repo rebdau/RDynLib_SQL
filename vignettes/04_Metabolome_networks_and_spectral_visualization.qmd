@@ -1,0 +1,787 @@
+---
+title: "Metabolome networks and spectral visualization with RDynLib"
+format:
+  html:
+    toc: true
+    self-contained: true
+author: "Ahlam Mentag, Rebecca Dauwe, Johannes Rainer"
+---
+
+# Overview
+
+This workflow demonstrates how **RDynLib** can be used to construct and visualize metabolome networks and to explore fragmentation spectra in support of metabolite structural annotation. It uses flaxseed FT-MS and QTOF datasets to illustrate complementary approaches for exploring relationships between metabolites and interpreting their fragmentation patterns.
+
+Two types of metabolome networks are considered:
+
+- **Candidate Substrate–Product Pair (CSPP) networks**, based on mass differences corresponding to candidate biochemical transformations, supported by fragmentation evidence.
+- **GNPS-like molecular networks**, based on fragmentation spectral similarity, highlighting potentially structurally related metabolites.
+
+The workflow also demonstrates the visualization of **MS/MS spectra** and **multi-stage fragmentation (MSⁿ) trees**, including candidate annotations of fragment ions and neutral losses where available.
+
+Together, these approaches facilitate the exploration of structural and potential biochemical relationships between metabolites and support the characterization of unknown compounds.
+
+# Workflow setup
+
+## Loading required packages
+
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+#' Load required libraries
+library(devtools)
+library(DBI)
+library(RSQLite)
+library(here)
+library(CompoundDb)
+library(MsBackendMgf)
+#rm(list = c("convert_compid_assoc"))
+#` Uploading RDynLib: Load all functions of the RDynlib directory
+load_all()
+```
+
+## Accessing the DynLib databases
+
+The DynLib SQLite databases used in this workflow are available on Zenodo. Before proceeding, download the required databases by following the [database download tutorial](00_Download_Dynlib_databases.qmd).
+
+The following databases are used in this workflow: 
+| Database | Content | Role in the workflow |
+|---|---|---|
+| `flax_ftneg` | Flax seed FT-MSⁿ data | CSPP networks and MSⁿ tree plotting |
+| `flax_qtofneg` | Flax seed QTOF MS/MS data | GNPS-like networks and MS/MS fragment and neurtal loss annotation |
+
+We first specify the paths to the downloaded databases.
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+
+# Directory containing the downloaded databases
+destdir <- here::here("data")
+
+# Flax databases
+flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
+flax_qtofneg  <- file.path(destdir, "flax_qtofneg.sqlite")
+```
+
+Verify that all required databases have been downloaded.
+```{r}
+inputs <- c(flax_ftneg, flax_qtofneg)
+missing_inputs <- inputs[!file.exists(inputs)]
+
+if (length(missing_inputs) > 0L) {
+    stop("Missing databases: ", paste(missing_inputs, collapse = ", "))
+}
+```
+
+We establish connections to the SQLite databases using `dbConnect()`. These connections allow us to access the database contents directly and use RDynLib functions that operate on SQLite DynLib databases.
+```{r}
+con_fft     <- dbConnect(SQLite(), flax_ftneg)
+con_fqt     <- dbConnect(SQLite(), flax_qtofneg)
+```
+
+# Calculate metabolome networks
+
+Network construction and exploration in RDynLib are performed in three
+steps.
+
+**1. Calculation and storage of metabolite relationships**
+
+Two complementary types of metabolome networks can be constructed
+using RDynLib:
+
+- **Candidate Substrate–Product Pair (CSPP) networks**, calculated using
+  `calculate_CSPP_SQL()` and stored in the `CSPP` table.
+- **GNPS-like networks**, calculated using `calculate_GNPS_SQL()` and
+  stored in the `GNPS` table.
+
+As the relationships are stored in separate tables of the DynLib
+database, calculating or updating one network does not affect the other.
+
+**2. Network retrieval and filtering**
+
+The stored relationships are retrieved and filtered using
+`retrieve_network_SQL()`, which returns a network represented by
+two tables containing the nodes and edges, together with their
+associated attributes.
+
+**3. Network visualization and exploration**
+
+The retrieved networks can subsequently be explored using dedicated
+functions for global (`Global.net_SQL()`) and local (`Local.net_SQL()`)
+network visualization.
+
+Separating network calculation, retrieval and visualization allows
+users to explore networks using different filtering thresholds and
+visualization parameters without recalculating the metabolite
+relationships.
+
+
+## CSPP network calculation
+
+**Candidate Substrate–Product Pair (CSPP) networks** connect metabolites based on mass differences
+corresponding to predefined candidate biochemical transformations. Candidate
+substrate–product pairs are identified using accurate mass differences and
+retention time constraints. Fragmentation spectra are subsequently compared to
+evaluate the structural relatedness of the candidate substrates and products,
+based on shared fragment ions and neutral losses.
+
+TODO: introduce the function.
+When running `cspp.tot_SQL()` with `reset = TRUE`, all previously stored
+relationships for the selected experiment and the conversion types
+specified in the input file are removed before recalculation.
+Relationships corresponding to other conversion types are preserved.
+
+
+Here, we construct CSPP networks using the accurate MS1 mass differences
+and FT-MS pseudo-MS2 spectra from the `flax_ftneg` DynLib database.
+
+### Definition of candidate biochemical transformations
+
+The biochemical transformations considered in the CSPP analysis
+are specified in a configuration file. This file can be adapted
+to the biological context and the specialized metabolite classes
+of interest.
+
+TODO: add a reusable generic cspp.txt file to the RDynLib package (inst/extdata), without flaxseed specific conversions.
+
+Here, we use `cspp_flax.txt`, which includes common biochemical
+transformations such as methylation, oxygenation, glycosylation
+and acylation, as well as transformations specifically relevant
+to flaxseed specialized metabolism, including phenylpropanoid
+cross-coupling and herbacetin derivative formation.
+
+```{r}
+cspp_file <- here::here("data", "cspp_flax.txt")
+
+cspp_definitions <- read.delim(cspp_file)
+
+head(cspp_definitions)
+```
+
+
+### Optional charge correction
+
+By default, all ions are assumed to be singly charged.
+An optional Excel file can be provided to account for doubly
+charged ions. This file must contain at least the following columns:
+
+- `compound_id`: compound identifier in the DynLib database.
+- `doublecharged`: boolean (TRUE for doubly charged ions,
+  FALSE for singly charged ions).
+
+Unlisted compounds are assumed to be singly charged. For doubly
+charged ions, the measured m/z is converted to the equivalent
+singly charged ion m/z before calculating mass differences for
+CSPP annotation. The correction automatically accounts for the
+ionization mode of the experiment, assuming protonated or
+deprotonated molecular ions.
+
+```{r}
+charge_file <- here::here("data", "flax_ftms_neg_charges.xlsx")
+```
+
+TODO: add a template of the charge file to the RDynLib package (inst/extdata)
+
+Charge correction is applied only to MS1 m/z values used for CSPP
+candidate pair detection and the associated mass differences.
+The original m/z values stored in the database and the MS/MS
+spectral similarity calculations remain unchanged.
+
+In future developments, MS1 ion annotations (charge states,
+adducts, multimers and in-source fragments) could be integrated
+directly into DynLib databases, and adapted CSPP functions
+could be developed to exploit this information.
+
+### Experiment selection
+
+Explore the experiment table of the DynLib database to identify the experiment of interest and retrieve its corresponding `expid` for subsequent network construction.
+
+```{r}
+con <- DBI::dbConnect(RSQLite::SQLite(), flax_ftneg)
+
+DBI::dbGetQuery(
+  con,
+  "SELECT expid, date, machine, mode , species, tissue FROM experiment"
+)
+
+DBI::dbDisconnect(con)
+```
+There is only one experiment in the flax_ftneg DynLib database, with expid `266`. We use this experiment for CSPP network construction.
+
+### CSPP calculation
+
+Using the `calculate_CSPP_SQL()` function, we calculate CSPP relationships
+for experiment `266` using the predefined biochemical transformations,
+optional charge correction and pseudo-MS2 spectra for spectral
+similarity scoring. The identified relationships and their associated
+similarity scores are stored in the `CSPP` table of the
+DynLib database.
+
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+
+calculate_CSPP_SQL(
+  flax_ftneg,
+  expid = 266,
+  mzerr = 0.01,
+  cspp = cspp_file,
+  peakwidth = 0.1,
+  IntThres = 0,
+  mz_tol = 0.5,
+  dot_thresh = 0,
+  spectrum_type = "pseudo_MS2",
+  min_common = 0,
+  charge_file = charge_file
+)
+```
+
+## GNPS-like network calculation
+
+**GNPS-like networks** connect metabolites based on the similarity
+of their fragmentation spectra, independently of predefined
+biochemical transformations. Spectral similarity is evaluated based
+on shared fragment ions and neutral losses. The observed m/z
+differences between connected compounds are subsequently calculated
+and used to annotate network edges, facilitating the interpretation
+of potential structural relationships.
+
+The `calculate_GNPS_SQL()` function calculates and ranks pairwise
+spectral similarities and stores the retained relationships in the
+`GNPS` table of the DynLib database. All previously stored
+GNPS-like relationships for the selected experiment are removed
+before recalculation, while those of other experiments remain unchanged.
+
+Here, we construct GNPS-like networks using FT-MS pseudo-MS2 spectra
+from the `flax_ftneg` DynLib database and experimental QTOF MS2 spectra
+from the `flax_qtofneg` DynLib database to subsequently compare the
+structural relationships revealed by these complementary spectral data.
+
+### FT-MS pseudo-MS2 spectra
+
+Inspect the available experiments and spectrum types in the FT-MS
+database.
+
+```{r}
+con <- DBI::dbConnect(RSQLite::SQLite(), flax_ftneg)
+
+DBI::dbGetQuery(con, "
+  SELECT c.expid, s.spectrum_type, s.ms_level,
+         COUNT(*) AS n_spectra
+  FROM msms_spectrum s
+  JOIN ms_compound c ON c.compound_id = s.compound_id
+  GROUP BY c.expid, s.spectrum_type, s.ms_level
+")
+
+DBI::dbDisconnect(con)
+```
+
+Select the experiment and the pseudo-MS2 spectra reconstructed from
+the MSn fragmentation trees.
+
+```{r}
+expid_ft <- 266
+spectrum_type_ft <- "pseudo_MS2"
+```
+
+
+
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+calculate_GNPS_SQL(
+  sql_path = flax_ftneg,
+  expid = 266,
+  peakwidth = 0.2,
+  mzerr = 0.015,
+  min = 5,
+  thr1 = 2,
+  thr2 = 0.1,
+  thr3 = 0.3,
+  spectrum_type = "pseudo_MS2",
+  IntThres = 0
+)
+```
+
+### QTOF MS2 spectra
+
+Inspect the available experiments and spectrum types in the QTOF
+database.
+
+```{r}
+con <- DBI::dbConnect(RSQLite::SQLite(), flax_qtofneg)
+
+DBI::dbGetQuery(con, "
+  SELECT c.expid, s.spectrum_type, s.ms_level,
+         COUNT(*) AS n_spectra
+  FROM msms_spectrum s
+  JOIN ms_compound c ON c.compound_id = s.compound_id
+  GROUP BY c.expid, s.spectrum_type, s.ms_level
+")
+
+DBI::dbDisconnect(con)
+```
+
+Because the network calculation functions use only one MS2 spectrum per compound, we select  the `all_energies` spectrum type, which combines the `same_energy` spectra of each compound into a single consensus spectrum.
+
+
+```{r}
+expid_qtof <- 52
+spectrum_type_qtof <- "all_energies"
+```
+
+Calculate GNPS-like relationships using the QTOF MS2 spectra.
+
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+
+calculate_GNPS_SQL(
+  sql_path = flax_qtofneg,
+  expid = expid_qtof,
+  peakwidth = 0.2,
+  mzerr = 0.015,
+  min = 5,
+  thr1 = 2,
+  thr2 = 0.1,
+  thr3 = 0.3,
+  spectrum_type = spectrum_type_qtof,
+  IntThres = 0
+)
+```
+## Retrieve networks
+
+Once the metabolite relationships have been calculated and stored in
+the DynLib databases, the `retrieve_network_SQL()` function allows
+us to retrieve and filter these relationships without recalculating
+spectral similarities.
+
+The function returns a list containing two tables: a node table
+containing compound identifiers and an edge table containing the
+retained relationships and their associated similarity metrics.
+
+Here, we retrieve the three previously calculated networks using
+the following filtering parameters:
+
+- `thr1`: minimum number of matched fragment ions.
+- `thr2`: minimum mean fragment coverage across the two spectra.
+- `thr3`: minimum mean of the fragment ion and neutral loss
+  dot product similarity scores.
+
+### FT-MS CSPP network
+
+In CSPP networks, relationships are primarily inferred from predefined mass differences corresponding to candidate biochemical transformations, with spectral similarity providing complementary evidence. Therefore, we apply a low spectral similarity threshold (thr3 = 0.3) when retrieving CSPP networks.
+```{r}
+net_cspp_ft <- retrieve_network_SQL(
+  sql_path = flax_ftneg,
+  exp.id = expid_ft,
+  nettype = "CSPP",
+  min = 0,
+  thr1 = 3,
+  thr2 = 0.2,
+  thr3 = 0.3
+)
+```
+
+### FT-MS GNPS-like network
+More stringent spectral similarity thresholds are applied when retrieving GNPS-like networks, since spectral similarity is the primary criterion for establishing relationships.
+```{r}
+net_gnps_ft <- retrieve_network_SQL(
+  sql_path = flax_ftneg,
+  exp.id = expid_ft,
+  nettype = "GNPS",
+  min = 0,
+  thr1 = 3,
+  thr2 = 0.3,
+  thr3 = 0.7
+)
+```
+
+### QTOF GNPS-like network
+
+```{r}
+net_gnps_qtof <- retrieve_network_SQL(
+  sql_path = flax_qtofneg,
+  exp.id = expid_qtof,
+  nettype = "GNPS",
+  min = 0,
+  thr1 = 3,
+  thr2 = 0.3,
+  thr3 = 0.7
+)
+```
+
+### Inspect the retrieved networks
+
+Inspect the number of nodes and retained edges in each network.
+
+```{r}
+networks <- list(
+  FT_CSPP = net_cspp_ft,
+  FT_GNPS = net_gnps_ft,
+  QTOF_GNPS = net_gnps_qtof
+)
+
+data.frame(
+  network = names(networks),
+  nodes = sapply(networks, function(x) nrow(x[[1]])),
+  edges = sapply(networks, function(x) nrow(x[[2]]))
+)
+```
+
+Inspect the node and edge tables of the FT-MS CSPP network.
+
+```{r}
+head(net_cspp_ft[[1]])
+head(net_cspp_ft[[2]])
+```
+
+The retrieved networks will be used in the following sections for
+global visualization and local network exploration.
+
+
+## Global network visualization
+
+The `Global.net_SQL()` function provides an overview of the
+metabolome network, highlighting clusters of structurally related
+compounds. It supports both CSPP and GNPS-like networks, with the
+network type (`"CSPP"` or `"GNPS"`) specified through the `nettype`
+argument. The main visual difference is the presence of arrowheads
+in CSPP networks, indicating the direction of candidate biochemical
+transformations, whereas GNPS-like networks are undirected.
+
+Here, we visualize both network types constructed from the FT-MS
+data. Isolated nodes are excluded (`show_isolated = FALSE`) to focus
+on compounds involved in at least one network relationship.
+
+### Global CSPP network
+
+```{r}
+#| fig-width: 15
+#| fig-height: 15
+#| out-width: "100%"
+#| fig-format: svg
+
+set.seed(123)
+
+g_cspp_ft <- Global.net_SQL(
+  net = net_cspp_ft,
+  nettype = "CSPP",
+  show_labels = TRUE,
+  show_isolated = FALSE,
+  vertex_size = 3,
+  label_size = 0.8
+)
+```
+
+### Global GNPS-like network
+
+```{r}
+#| fig-width: 15
+#| fig-height: 15
+#| out-width: "100%"
+#| fig-format: svg
+
+set.seed(123)
+
+g_gnps_ft <- Global.net_SQL(
+  net = net_gnps_ft,
+  nettype = "GNPS",
+  show_labels = TRUE,
+  show_isolated = FALSE,
+  vertex_size = 3,
+  label_size = 0.8
+)
+```
+
+
+### Global network characteristics
+The `Global.net_SQL` function returns an `igraph` object, which can be used to retrieve network statistics or perform further graph analyses.
+
+```{r}
+# Number of nodes (compounds)
+igraph::vcount(g_cspp)
+
+# Number of edges (candidate substrate–product relationships)
+igraph::ecount(g_cspp)
+
+# Number of connected components (groups of interconnected compounds)
+igraph::components(g_cspp, mode = "weak")$no
+```
+
+### Optional export to PDF
+
+For larger networks, exporting the visualization to PDF facilitates detailed exploration by allowing zooming without loss of resolution.
+
+```{r}
+#| eval: false
+
+set.seed(123)
+
+Global.net_SQL(
+  net = net_cspp,
+  nettype = "CSPP",
+  show_labels = TRUE,
+  show_isolated = FALSE,
+  vertex_size = 3,
+  label_size = 0.8,
+  output_file = here::here("data", "Global_CSPP_FTneg.pdf")
+)
+```
+
+
+
+
+
+
+## Local network visualization
+
+From the global network, we can identify clusters of interconnected compounds (connected components) and retrieve the corresponding compound identifiers (compound_id). We can then focus on specific regions of the network using the Local.net_SQL() function, which extracts and visualizes the network surrounding a selected compound up to a specified number of successive connections.
+
+```{r}
+local_cspp <- Local.net_SQL(
+  net.lst = net_cspp,
+  dbkey = 101280,
+  nr_of_seq = 3,
+  direction = "incoming",
+  show_edge_labels = TRUE
+)
+```
+
+```{r}
+local_cspp <- Local.net_SQL(
+  net.lst = list(CSPP = net_cspp),
+  dbkey = 101280,
+  nr_of_seq = 3,
+  direction = "outgoing",
+  show_edge_labels = TRUE,
+  vertex_size = 8,
+  label_size = 0.5,
+  edge_label_size = 0.4
+)
+```
+
+
+```{r}
+local_cspp <- Local.net_SQL(
+  net.lst = list(CSPP = net_cspp),
+  dbkey = 101280,
+  nr_of_seq = 3,
+  direction = "outgoing",
+  show_edge_labels = TRUE
+)
+```
+
+Then we update the cspp table:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+cspp.tot_SQL(flax_ftneg, 266, mzerr = 0.01,
+                         cspp = cspp_ft, peakwidth = 0.1, IntThres  = 0, mz_tol = 0.5,
+                         dot_thresh = 0, spectrum_type = "pseudo_MS2",  
+                         min_common = 0, charge_file = charge_file)
+```
+
+Update the gnps table:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+conv.GNPS_SQL(sql_path= flax_ftneg, expid = 266, peakwidth = 0.2, mzerr = 0.015,
+              min = 5, adduct = 60.0211, thr1 = 2, thr2 = 0.1, thr3 = 0.3,
+              spectrum_type = "individual", IntThres = 0)
+```
+
+
+
+
+
+Next we visualize the CSPP and GNPS network of 101238 compound from ftms neg:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+#| #| dev: svg
+#| fig-width: 20
+#| fig-height: 15
+Overall.net_SQL(sql_path = flax_ftneg, exp.id = 266, dbkey = 101280, min = 0,
+                nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
+```
+
+
+
+Based on the spectral similarity results performed in the **rdynlib_overview_workflow.qmd** 
+workflow, the compound 101280 from ftms flax data had a high similarity with 
+the 74905 refers to quercetin dihexoside compound from maize data.
+Here we visualize the MSn spectra of both compounds:
+```{r}
+plotMSn(flax_ftneg,
+                    compound_id = 101280,
+                    prcx = 0.6,
+                    thr_int = 5,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
+```
+
+```{r}
+plotMSn(maize_ftneg,
+                    compound_id = 74905,
+                    prcx = 0.6,
+                    thr_int = 0,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
+```
+The spectral plots shows a high similarity in MS2 level between 74905 and 101280,
+
+Next, we print the plot the network of 101141 compound from the flax data, 
+this compound has been detected in the cspp network of the 101280 compound:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+#| #| dev: svg
+#| fig-width: 20
+#| fig-height: 15
+Overall.net_SQL(sql_path = flax_ftneg, exp.id = 266, dbkey = 101141, min = 0,
+                nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
+```
+
+Now we show the ion trap based analysis of 101141 compound:
+
+```{r}
+#| fig-width: 14
+#| fig-height: 4
+plotMSn(flax_ftneg,
+                    compound_id = 101141,
+                    prcx = 0.6,
+                    thr_int = 0,
+                    label_peaks = TRUE,
+                    thr_label = 5,
+                    digits = 0,
+                    max_cols = 2,
+                    spectrum_id = NULL)
+```
+
+
+
+#Qtof flax analysis
+
+Import the qtof flax database and required files:
+```{r}
+# flax QTOFneg
+flax_qtofneg <- here("data","zenodo", "flax_qtofneg.sqlite")
+con_fqt <- dbConnect(RSQLite::SQLite(), flax_qtofneg)
+
+neutral_loss_candid <- here("data", "neutral_loss_candid.txt")
+neutloss <- read.table(
+  neutral_loss_candid,
+  header = TRUE,
+  sep = "\t",
+  stringsAsFactors = FALSE
+)
+
+product_ion_candid <- here("data", "product_ion_candid_2.txt")
+prdion <- read.table(
+  product_ion_candid,
+  header = TRUE,
+  sep = "\t",
+  stringsAsFactors = FALSE
+)
+
+```
+
+
+The aligned compound of the 101141 compound from flax in qtof data corresponds
+to 45889 compound from ftms data:
+```{r}
+alignment_file <- here("data", "flax_qtn_ftn_align.txt")
+
+getAlignedCompids <- getAlignedCompids_SQL(
+compound_id = 101141,
+  database_name = "flax_ftneg.sqlite",
+  alignment_file = alignment_file
+)
+getAlignedCompids
+```
+The 45890 is the qtof compound_id that was aligned with 100988 ftms compound_id. 
+
+The msms_spectrum table linked to that compound_id to select the spectrum_id:
+```{r}
+list_spectrum <- get_spectrum_id(flax_qtofneg, 45889)
+list_spectrum
+```
+
+We chose the 46001 spectrum_id to show the qtof based neutral loss analysis:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+#| #| dev: svg
+#| fig-width: 14
+#| fig-height: 8
+res <- MSMSspecplot_SQL(flax_qtofneg, 45889, 
+                 prdion = prdion, neutloss = neutloss, err = NULL, 
+                 minum = NULL, nr_col = NULL,   nr_col2 = NULL)
+```
+print the neutral losses:
+```{r}
+output_text <- capture.output(
+  res <- MSMSspecplot_SQL(
+    flax_qtofneg, 45889,
+    prdion = prdion,
+    neutloss = neutloss,
+    err = NULL,
+    minum = NULL,
+    nr_col = NULL,
+    nr_col2 = NULL
+  ),
+  type = "output"
+)
+
+cat(output_text, sep = "\n")
+```
+
+Extract the experiment id:
+```{r}
+get_expid(flax_qtofneg)
+```
+Next, we show the molecular networks of the 45889 compound id:
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+#| #| dev: svg
+#| fig-width: 20
+#| fig-height: 15
+Overall.net_SQL(sql_path = flax_qtofneg, exp.id = 52, dbkey = 45889, min = 0,
+                nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
+```
+
+
+Finaly, we enter the characterization of the compounds found to the database:
+```{r}
+EnterName_SQL(ft_path, CoMPID = 101143)
+```
+
+
+```{r}
+#EnterName_SQL(ft_path, CoMPID = 100988)
+```
+
+
+
+
+
+
+

@@ -12,16 +12,14 @@
 #' 
 #' @param nr_col number of columns in the compound_add table.
 #' 
-#' @param thr1 'number(1)' minimum number of product ions (varying between 0 
-#' and 1) of one CID spectrum that can be traced in another CID spectrum,
-#' set on 1 by default.
-#' 
-#' @param thr2 'number(1)' dot product threshold for the common ions 
-#' between two CID spectra, set on 0.9 by default.
-#' 
-#' @param thr3 'number(1)' average of the dot products obtained for the common 
-#' product ions and the common neutral losses, by default set on 0.4.
-#' 
+#' @param thr1 Numeric. Minimum number of matched fragment ions.
+#'
+#' @param thr2 Numeric between 0 and 1. Minimum mean fragment
+#'   coverage across the two compared spectra.
+#'
+#' @param thr3 Numeric between 0 and 1. Minimum mean of the
+#'   fragment ion and neutral loss dot product similarity scores.
+#'   
 #' @returns a data frame of compound pairs with their associated CSPP similarity
 #'          metrics.
 #'          
