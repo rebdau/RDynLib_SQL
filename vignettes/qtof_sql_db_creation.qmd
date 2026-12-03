@@ -41,7 +41,7 @@ load("data/qtof_flax_final.RData")
 #Create an output sql file:
 
 ```{r}
-dbfile <- here("data", "QTOF_flax_neg.sqlite")
+dbfile <- here("data", "flax_qtofneg.sqlite")
 ```
 
 #Create an sql database for flax qtofspectra
@@ -53,6 +53,7 @@ createSpectraSQLite(
     sps = qtof_flax_final,
     dbfile = dbfile,
     date = "11/06/2023",
+    user_initials = "RD",
     user = "rebdau",
     machine = "Synapt",
     mode = "neg",

@@ -14,6 +14,10 @@
 #' Retention times (`rtime` and `retention_time`) from the additional
 #' database can optionally be converted from seconds to minutes.
 #'
+#' the merge also added the "annotation_status" column if it does not exist
+#' for both databases and define its value based on the name column of each
+#' compound.
+#' 
 #' @param main_db `Character(1)`. Path to the primary SQLite database.
 #'
 #' @param add_db `Character(1)`. Path to the SQLite database to add to
@@ -43,7 +47,7 @@ merge_databases <- function(
     convert_add_rt = FALSE
 ) {
   
-
+  
   
   if (file.exists(output_db)) {
     
@@ -66,7 +70,7 @@ merge_databases <- function(
   }
   
   
-
+  
   
   con_main <- DBI::dbConnect(
     RSQLite::SQLite(),
@@ -93,7 +97,7 @@ merge_databases <- function(
   }, add = TRUE)
   
   
-
+  
   
   tables_main <- setdiff(
     DBI::dbListTables(con_main),
@@ -114,7 +118,7 @@ merge_databases <- function(
   )
   
   
-
+  
   
   find_table <- function(tables_vec, tbl_name) {
     
@@ -130,7 +134,7 @@ merge_databases <- function(
   }
   
   
-
+  
   
   safe_read <- function(
     con,
@@ -248,7 +252,28 @@ merge_databases <- function(
   }
   
   
-
+  
+  # Preserve assigned statuses and infer values for older compound tables.
+  initialize_annotation_status <- function(compounds) {
+    if (is.null(compounds)) return(NULL)
+    
+    if (!"annotation_status" %in% names(compounds)) {
+      compounds$annotation_status <- rep(NA_character_, nrow(compounds))
+    }
+    status <- as.character(compounds$annotation_status)
+    unset <- is.na(status) | trimws(status, whitespace = "[\\h\\v]") == ""
+    if (any(unset)) {
+      name <- compounds$name
+      if (is.null(name)) name <- rep(NA_character_, nrow(compounds))
+      name <- trimws(as.character(name[unset]), whitespace = "[\\h\\v]")
+      missing_name <- is.na(name) | toupper(name) %in% c("", "NULL", "NA", "N/A")
+      status[unset] <- ifelse(missing_name, "missing",
+                              ifelse(startsWith(name, "!"), "provisional", "curated"))
+    }
+    compounds$annotation_status <- status
+    compounds
+  }
+  
   # Create output table using UNION of columns
   
   create_union_table <- function(
@@ -287,6 +312,12 @@ merge_databases <- function(
       columns,
       function(col) {
         
+        if (tolower(tbl_name) == "ms_compound" && col == "annotation_status") {
+          return(paste(
+            col, "TEXT NOT NULL DEFAULT 'missing'",
+            "CHECK (annotation_status IN ('missing', 'provisional', 'curated'))"
+          ))
+        }
         type <- get_column_type(
           col,
           info_main,
@@ -753,7 +784,7 @@ merge_databases <- function(
     
     
     # Convert ADD retention time from seconds -> minutes
-
+    
     if (
       convert_add_rt &&
       !is.null(tbl_add)
@@ -776,7 +807,12 @@ merge_databases <- function(
           ) / 60
       }
     }
-
+    
+    
+    if (tolower(tbl_name) == "ms_compound") {
+      tbl_main <- initialize_annotation_status(tbl_main)
+      tbl_add <- initialize_annotation_status(tbl_add)
+    }
     
     fixed_cols <- harmonize_columns(
       tbl_main,
@@ -786,7 +822,7 @@ merge_databases <- function(
     tbl_main <- fixed_cols$main
     tbl_add  <- fixed_cols$add
     
-
+    
     
     fixed_types <- normalize_types(
       tbl_main,
@@ -796,7 +832,7 @@ merge_databases <- function(
     tbl_main <- fixed_types$main
     tbl_add  <- fixed_types$add
     
-
+    
     
     create_union_table(
       con_out,
@@ -806,7 +842,7 @@ merge_databases <- function(
       info_main,
       info_add
     )
-
+    
     
     if (
       !is.null(tbl_main) &&
@@ -834,7 +870,7 @@ merge_databases <- function(
       )
     }
     
-
+    
     
     if (
       !is.null(tbl_main) &&

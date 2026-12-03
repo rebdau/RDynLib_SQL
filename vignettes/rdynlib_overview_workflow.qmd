@@ -106,7 +106,7 @@ con_hdgft   <- connect_dynlib(hdg_ftneg)
 Merge the maize and HDG databases. Both store retention times in minutes.
 
 ```{r}
-target_DL_FTneg <- file.path(output_dir, "FTneg_maize_hdg.sqlite")
+target_DL_FTneg <- file.path(output_dir, "FTneg_maize_hdg_test.sqlite")
 merge_databases(
     main_db = maize_ftneg, add_db = hdg_ftneg,
     output_db = target_DL_FTneg, convert_add_rt = FALSE

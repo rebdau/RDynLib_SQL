@@ -25,6 +25,10 @@
 #'
 #'   RD-20260907-Y1D6K8-101280
 #' If  No expid is passed: add_accessions() checks the WHOLE database.
+#' 
+#' The function automatically creates an 'annotation_status' column stores the 
+#' status of a stored compound based on the name column, it could be missing, 
+#' provisional or curated. 
 #'
 #' @param sps A Spectra object containing the spectra to store.
 #'
@@ -249,6 +253,8 @@ createSpectraSQLite <- function(
       retention_time REAL,
       mass_measured REAL,
       name TEXT,
+      annotation_status TEXT NOT NULL DEFAULT 'missing'
+        CHECK (annotation_status IN ('missing', 'provisional', 'curated')),
       formula TEXT,
       exactmass REAL,
       ppm_deviation REAL,
@@ -269,6 +275,38 @@ createSpectraSQLite <- function(
     "
   )
   
+  
+  # Initialize status from the stored name, including for older databases.
+  status_from_name <- function(name) {
+    name <- trimws(as.character(name), whitespace = "[\\h\\v]")
+    missing_name <- is.na(name) | toupper(name) %in% c("", "NULL", "NA", "N/A")
+    ifelse(missing_name, "missing",
+           ifelse(startsWith(name, "!"), "provisional", "curated"))
+  }
+  
+  if (!"annotation_status" %in% DBI::dbListFields(con, "ms_compound")) {
+    DBI::dbWithTransaction(con, {
+      if (!"annotation_status" %in% DBI::dbListFields(con, "ms_compound")) {
+        DBI::dbExecute(con, "
+          ALTER TABLE ms_compound
+          ADD COLUMN annotation_status TEXT NOT NULL DEFAULT 'missing'
+          CHECK (annotation_status IN ('missing', 'provisional', 'curated'))
+        ")
+        old <- DBI::dbGetQuery(con, "
+          SELECT CAST(compound_id AS TEXT) AS compound_id, name FROM ms_compound
+        ")
+        status <- status_from_name(old$name)
+        named <- status != "missing"
+        if (any(named)) {
+          DBI::dbExecute(
+            con,
+            "UPDATE ms_compound SET annotation_status = ? WHERE compound_id = ?",
+            params = list(status[named], old$compound_id[named])
+          )
+        }
+      }
+    })
+  }
   
   ## Extract compound information
   
@@ -411,6 +449,8 @@ createSpectraSQLite <- function(
     stringsAsFactors = FALSE
   )
   
+  
+  ms_compound_df$annotation_status <- status_from_name(ms_compound_df$name)
   
   DBI::dbWriteTable(
     con,
@@ -704,7 +744,7 @@ createSpectraSQLite <- function(
     
     stringsAsFactors = FALSE
   )
-   
+  
   
   ## Link spectra to compounds
   
