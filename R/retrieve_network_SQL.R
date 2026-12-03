@@ -11,8 +11,8 @@
 #' 
 #' @param exp.id 'number(1)' experiment to use for network generation.
 #' 
-#' @param nettype 'character(1)' the graph type the user want to display, 
-#' it could be either 
+#' @param nettype Character string specifying the network type:
+#'   "CSPP" or "GNPS".
 #' 
 #' @param nr_col number of columns in the compound_add and gnps_add tables.
 #' 
@@ -26,7 +26,20 @@
 #' @param thr3 Numeric between 0 and 1. Minimum mean of the
 #'   fragment ion and neutral loss dot product similarity scores.
 #' 
-#' @return A list containing the node table followed by the edge table.
+#' @param node_attribute Character string specifying a column in
+#'   the ms_compound table, or a vector of compound-associated
+#'   values used for node coloring. Defaults to "annotation_status".
+#'   Custom vectors should preferably be named using compound IDs.
+#'   Unnamed vectors must contain one value per compound in the
+#'   selected experiment, ordered by compound_id.
+#'   Set to NULL to disable retrieval of node attributes.
+#'   If the default annotation_status column is absent, no
+#'   additional node attribute is retrieved.
+#'   
+#' @return A list containing the node table followed by the edge table. When
+#'   available, the node table includes a node_attribute column containing
+#'   compound-associated values that can be used for node coloring during
+#'   network visualization.
 #'
 #' @section Returned edge columns:
 #' \describe{
@@ -86,7 +99,8 @@ retrieve_network_SQL <- function(sql_path,
                           min = 0,
                           thr1 = 3,
                           thr2 = 0.1,
-                          thr3 = 0.2) {
+                          thr3 = 0.2,
+                          node_attribute = "annotation_status") {
   if (!is.character(nettype) || length(nettype) != 1L ||
       !nettype %in% c("CSPP", "GNPS")) {
     stop("Type of net should be CSPP or GNPS.")
@@ -95,12 +109,29 @@ retrieve_network_SQL <- function(sql_path,
   con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   
+  compound_fields <- DBI::dbListFields(con, "ms_compound")
+  
+  selected_fields <- c("compound_id", "mass_measured")
+  
+  if (is.character(node_attribute) &&
+      length(node_attribute) == 1L &&
+      is.null(names(node_attribute))) {
+    
+    if (node_attribute %in% compound_fields) {
+      selected_fields <- unique(c(selected_fields, node_attribute))
+    } else if (node_attribute != "annotation_status") {
+      stop("Column not found in ms_compound: ", node_attribute)
+    }
+  }
+  
   compounds <- DBI::dbGetQuery(
     con,
-    "SELECT compound_id, mass_measured
-     FROM ms_compound
-     WHERE expid = ?
-     ORDER BY compound_id",
+    paste0(
+      "SELECT ",
+      paste(DBI::dbQuoteIdentifier(con, selected_fields),
+            collapse = ", "),
+      " FROM ms_compound WHERE expid = ? ORDER BY compound_id"
+    ),
     params = list(exp.id)
   )
   
@@ -113,6 +144,59 @@ retrieve_network_SQL <- function(sql_path,
     exp.id = exp.id,
     min = min
   )
+  
+  if (!is.null(node_attribute)) {
+    
+    if (is.character(node_attribute) &&
+        length(node_attribute) == 1L &&
+        is.null(names(node_attribute))) {
+      
+      # Attribute retrieved from ms_compound
+      if (node_attribute %in% names(compounds)) {
+        attribute_values <- compounds[[node_attribute]]
+        names(attribute_values) <- as.character(compounds$compound_id)
+      } else {
+        attribute_values <- NULL
+      }
+      
+    } else {
+      
+      # Custom vector supplied by the user
+      attribute_values <- node_attribute
+      
+      if (is.null(names(attribute_values))) {
+        
+        if (length(attribute_values) != nrow(compounds)) {
+          stop(
+            "An unnamed node_attribute vector must contain ",
+            "one value per compound in the selected experiment."
+          )
+        }
+        
+        names(attribute_values) <- as.character(compounds$compound_id)
+        
+      } else if (anyDuplicated(names(attribute_values))) {
+        
+        stop("Duplicated compound IDs in node_attribute.")
+      }
+    }
+    
+    if (!is.null(attribute_values)) {
+      
+      nodes.net$node_attribute <- unname(
+        attribute_values[as.character(nodes.net$compound_id)]
+      )
+      
+      attr(nodes.net, "node_attribute_label") <-
+        if (is.character(node_attribute) &&
+            length(node_attribute) == 1L &&
+            is.null(names(node_attribute))) {
+          node_attribute
+        } else {
+          "Custom attribute"
+        }
+    }
+  }
   
   if (is.null(nr_col)) {
     table_name <- if (nettype == "CSPP") "compound_add" else "gnps_add"

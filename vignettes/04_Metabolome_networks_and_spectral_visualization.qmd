@@ -364,15 +364,47 @@ The function returns a list containing two tables: a node table
 containing compound identifiers and an edge table containing the
 retained relationships and their associated similarity metrics.
 
-Here, we retrieve the three previously calculated networks using
-the following filtering parameters:
+### Network filtering
+
+The relationships retained during network retrieval can be
+filtered using the following parameters:
 
 - `thr1`: minimum number of matched fragment ions.
 - `thr2`: minimum mean fragment coverage across the two spectra.
 - `thr3`: minimum mean of the fragment ion and neutral loss
   dot product similarity scores.
 
-### FT-MS CSPP network
+### Integration of compound-associated attributes
+
+In addition to retrieving network nodes and edges, the
+`retrieve_network_SQL()` function allows compound-associated
+attributes to be integrated into the node table through the
+`node_attribute` argument. By default, the annotation status
+of each compound is retrieved from the `ms_compound` table,
+when available.
+
+Alternatively, users can specify another column of the
+`ms_compound` table or supply a custom vector of values,
+preferably named using the corresponding compound identifiers.
+
+These attributes can subsequently be used to color nodes in
+both global and local network visualizations. This provides
+a flexible means of integrating structural information,
+such as annotation status or chemical classification, with
+results from complementary metabolomics analyses, such as
+differential accumulation, stable isotope incorporation,
+time-course clustering or other user-defined classifications.
+
+Colors are assigned automatically to the different categories,
+but can also be customized through the `node_colors` argument
+of the visualization functions.
+
+
+### Retrieval of the flaxseed networks
+
+Here, we retrieve the three previously calculated networks.
+
+#### FT-MS CSPP network
 
 In CSPP networks, relationships are primarily inferred from predefined mass differences corresponding to candidate biochemical transformations, with spectral similarity providing complementary evidence. Therefore, we apply a low spectral similarity threshold (thr3 = 0.3) when retrieving CSPP networks.
 ```{r}
@@ -387,7 +419,7 @@ net_cspp_ft <- retrieve_network_SQL(
 )
 ```
 
-### FT-MS GNPS-like network
+#### FT-MS GNPS-like network
 More stringent spectral similarity thresholds are applied when retrieving GNPS-like networks, since spectral similarity is the primary criterion for establishing relationships.
 ```{r}
 net_gnps_ft <- retrieve_network_SQL(
@@ -401,7 +433,7 @@ net_gnps_ft <- retrieve_network_SQL(
 )
 ```
 
-### QTOF GNPS-like network
+#### QTOF GNPS-like network
 
 ```{r}
 net_gnps_qtof <- retrieve_network_SQL(
@@ -443,7 +475,6 @@ head(net_cspp_ft[[2]])
 The retrieved networks will be used in the following sections for
 global visualization and local network exploration.
 
-
 ## Global network visualization
 
 The `Global.net_SQL()` function provides an overview of the
@@ -453,6 +484,12 @@ network type (`"CSPP"` or `"GNPS"`) specified through the `nettype`
 argument. The main visual difference is the presence of arrowheads
 in CSPP networks, indicating the direction of candidate biochemical
 transformations, whereas GNPS-like networks are undirected.
+
+By default, nodes are colored according to the compound-associated
+attribute specified during network retrieval, when available.
+The `node_colors` argument allows users to customize the colors
+assigned to the different categories, while attribute-based
+coloring can be disabled using `color_nodes = FALSE`.
 
 Here, we visualize both network types constructed from the FT-MS
 data. Isolated nodes are excluded (`show_isolated = FALSE`) to focus
@@ -672,6 +709,9 @@ plotMSn(flax_ftneg,
                     max_cols = 2,
                     spectrum_id = NULL)
 ```
+
+
+
 
 
 

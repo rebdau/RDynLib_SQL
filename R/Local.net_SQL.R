@@ -1,7 +1,9 @@
 #' @title Plot local CSPP and GNPS networks
 #'
-#' @description Follow outgoing edges from the selected compound and plot
-#'   the resulting local network for each network type.
+#' @description Follow outgoing edges from the selected compound and plot the
+#'   resulting local network for each network type. When attribute-based node
+#'   coloring is used, the starting compound is distinguished from the other
+#'   compounds by a thicker black node border.
 #'
 #' @param net.lst A network or a list of networks returned by
 #'   \code{net.addit_SQL()}. The network type (CSPP or GNPS)
@@ -19,6 +21,16 @@
 #' @param output_png Optional path for saving both panels to a PNG.
 #' @param png_width,png_height PNG dimensions in pixels.
 #' @param png_res PNG resolution in pixels per inch.
+#' @param color_nodes Logical. Color nodes according to the
+#'   node_attribute column of the network node table, if available.
+#'   Defaults to TRUE.
+#' @param node_colors Optional named character vector specifying
+#'   colors for attribute categories. Names must correspond to
+#'   attribute values. Colors are assigned automatically by default.
+#' @param show_legend Logical. Display the node color legend when
+#'   attribute-based coloring is used. Defaults to TRUE.
+#' @return Invisibly returns an igraph object containing the
+#'   visualized network.
 #'
 #' @return A list with the same network names as `net.lst`. Each entry
 #'   contains the plotted node table followed by the plotted edge table.
@@ -40,7 +52,10 @@ Local.net_SQL <- function(net.lst,
                           label_size = 0.5,
                           edge_label_size = 0.4,
                           direction = c("outgoing", "incoming", "both"),
-                          show_edge_labels = TRUE) {
+                          show_edge_labels = TRUE,
+                          color_nodes = TRUE,
+                          node_colors = NULL,
+                          show_legend = TRUE) {
   
   direction <- match.arg(direction)
   
@@ -244,7 +259,7 @@ Local.net_SQL <- function(net.lst,
     lay <- norm_coords(lay, xmin = -8, xmax = 8, ymin = -8, ymax = 8)
     
     vertex_size <- if ("X2" %in% names(nodes.netloc)) {
-      rescale(nodes.netloc$X2, to = c(77, 100))
+      scales::rescale(nodes.netloc$X2, to = c(77, 100))
     } else {
       rep(150, vcount(net))
     }
@@ -253,9 +268,34 @@ Local.net_SQL <- function(net.lst,
     product_color <- rgb(1.0, 0.65, 0.75, 0.90)
     v_colors <- ifelse(V(net)$name == dbkey, seed_color, product_color)
     
+    is_seed <- igraph::V(net)$name == dbkey
+    
+    v_frame_colors <- ifelse(
+      is_seed, "black", "grey40"
+    )
+    
+    v_frame_widths <- ifelse(
+      is_seed, 3, 1
+    )
+    
+    color_info <- list(palette = NULL)
+    
+    if (color_nodes) {
+      
+      color_info <- network_node_colors(
+        net,
+        node_colors = node_colors,
+        reference_values = nodes.net$node_attribute
+      )
+      
+      if (length(color_info$palette) > 0L) {
+        v_colors <- color_info$colors
+      }
+    }
+    
     ave_dot_power <- as.numeric(edges.netloc$ave.dot) ^ 3
-    edge_width <- rescale(ave_dot_power, to = c(1, 5))
-    edge_alpha <- rescale(ave_dot_power, to = c(0.15, 0.95))
+    edge_width <- scales::rescale(ave_dot_power, to = c(1, 5))
+    edge_alpha <- scales::rescale(ave_dot_power, to = c(0.15, 0.95))
     edge_colors <- vapply(
       edge_alpha,
       function(a) adjustcolor("steelblue", alpha.f = a),
@@ -282,8 +322,8 @@ Local.net_SQL <- function(net.lst,
       xlim = c(-10, 10),
       ylim = c(-10, 10),
       vertex.color = v_colors,
-      vertex.frame.color = "deeppink4",
-      vertex.frame.width = 1,
+      vertex.frame.color = v_frame_colors,
+      vertex.frame.width = v_frame_widths,
       vertex.size = vertex_size,
       vertex.label = V(net)$name,
       vertex.label.cex = label_size,
@@ -302,16 +342,47 @@ Local.net_SQL <- function(net.lst,
       main = plot_title
     )
     
-    legend(
-      "bottomright",
-      legend = c("Selected compound", "Connected compounds"),
-      pt.bg = c(seed_color, product_color),
-      col = "deeppink4",
-      pch = 21,
-      pt.cex = 2,
-      bty = "n",
-      cex = 1
-    )
+    if (show_legend) {
+      
+      if (length(color_info$palette) > 0L) {
+        
+        graphics::legend(
+          "bottomleft",
+          legend = names(color_info$palette),
+          pt.bg = unname(color_info$palette),
+          col = "grey40",
+          pch = 21,
+          pt.cex = 1.5,
+          bty = "n",
+          cex = 0.8
+        )
+        
+        graphics::legend(
+          "bottomright",
+          legend = "Starting compound",
+          pch = 21,
+          pt.bg = NA,
+          col = "black",
+          pt.lwd = 3,
+          pt.cex = 1.5,
+          bty = "n",
+          cex = 0.8
+        )
+        
+      } else {
+        
+        graphics::legend(
+          "bottomright",
+          legend = c("Starting compound", "Connected compounds"),
+          pt.bg = c(seed_color, product_color),
+          col = c("black", "grey40"),
+          pch = 21,
+          pt.cex = 1.5,
+          bty = "n",
+          cex = 0.8
+        )
+      }
+    }
   }
   
   return(local_net)
