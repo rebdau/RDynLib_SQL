@@ -1849,40 +1849,22 @@ see **RDynlib_alignment_sql_flax.qmd** for more detailed about the alignment.
 
 The function looks up each compound’s experiment ID in `ms_compound`. If the file includes `ref_expid` or `target_expid`, the function checks those IDs against the database. Additional columns, such as retention-time and mass differences, are included in the history event.
 
-###Preview the annotation transfers
-We first review the proposed transfers between the aligned FTneg and QTOFneg compounds. With dry_run = TRUE, the function leaves both SQLite databases untouched.
+###Annotation transfer
+We first review the proposed transfers between the aligned FTneg and QTOFneg compounds. Then we enter yes to apply the transfer between the sql databases, or no to do not apply the transfer. 
 Start with `preview$counts` to see which combinations of annotation status
 were encountered. Use `preview$transfers` to see which changes are eligible
 to be written and `preview$ambiguous` to see proposals that require review.
 ```{r}
 #| eval: false
-preview <- transfer_annotation_SQL(
-  sqlite_dir = "data/zenodo",
+transfer_annotation_SQL(
+  sqlite_dir = "data",
   assoc_path = "data/flax_qtn_ftn_align.txt"
 )
-
-preview$counts
-preview$transfers
-preview$conflicts
-preview$ambiguous
 ```
 
 The counts summarize directed alignment entries before competing proposals are resolved. A missing recipient receives a provisional name. A provisional recipient retains its existing name and receives the new label as a suffix. Compatible populated structural fields are preserved, and missing structural fields are filled from the source when available. Proposals that disagree with a provisional recipient's populated structure are reported as ambiguous. Curated differences are reported separately.
 
 
-## Confirm and apply
-After reviewing the proposals, we run the function with dry_run = FALSE. In an interactive R session, confirm = NULL displays the preview and asks for confirmation. Type yes to apply the transfers and record them in annotation_history.
-
-```{r}
-#| eval: false
-result <- transfer_annotation_SQL(
-  sqlite_dir = "data/zenodo",
-  assoc_path = "data/flax_qtn_ftn_align.txt",
-  dry_run = FALSE,
-  confirm = NULL
-)
-result$applied
-```
 A confirmed run records source provenance, structural data and supporting alignment fields in the recipient's `annotation_history`. Multiple same date events for a compound share one history row. The `annotation_events` column preserves individual transfers and their history values as separate JSON lines. The function skips transfers that would make no change.
 
 ### Confirm and interpret the results

@@ -10,11 +10,13 @@
 #'   Use one reference and one target database per file. Both may be the
 #'   same file. Optional `ref_expid` and `target_expid` values are verified
 #'   against `ms_compound`. Source metadata come from `experiment`.
-#' @param dry_run Logical. `TRUE` (default) previews transfers without writing.
-#' @param confirm With `dry_run = FALSE`, `NULL` prompts in an interactive
-#'   session, `TRUE` applies without prompting, and `FALSE` returns the preview.
 #'
 #' @details
+#' The function displays the preview before any database changes. If eligible
+#' transfers exist in an interactive session, type `yes` to apply them.
+#' Any other response returns the preview without writing. Non-interactive
+#' sessions return the preview without prompting or writing.
+#'
 #' A provisional or curated source can name a missing recipient or append
 #' a label to a provisional recipient. Curated recipients are preserved.
 #' Competing proposals and conflicting structural values are skipped and
@@ -39,25 +41,18 @@
 #'   for the number of transfers written.
 #'   
 #' @author Ahlam Mentag
+#' 
 #' @export
-transfer_annotation_SQL <- function(sqlite_dir, assoc_path, dry_run = TRUE, confirm = NULL) {
-  scalar_flag <- function(x) is.logical(x) && length(x) == 1L && !is.na(x)
-  if (!scalar_flag(dry_run) || (!is.null(confirm) && !scalar_flag(confirm))) {
-    stop("Use TRUE or FALSE for dry_run and TRUE, FALSE, or NULL for confirm.")
-  }
-  
+transfer_annotation_SQL <- function(sqlite_dir, assoc_path) {
   alignment <- .transfer_alignment(sqlite_dir, assoc_path)
   plan <- .transfer_run(alignment)
   result <- c(plan$result, list(applied = 0L))
-  if (dry_run || identical(confirm, FALSE) || !length(plan$writes)) return(result)
+  print(plan$result)
   
-  if (is.null(confirm)) {
-    if (!interactive()) stop("Set confirm = TRUE to apply transfers noninteractively.")
-    invisible(lapply(plan$result, print))
-    if (tolower(trimws(readline("Type 'yes' to apply these transfers: "))) != "yes") {
-      return(result)
-    }
-  }
+  if (!interactive() || !length(plan$writes)) return(result)
+  
+  answer <- readline("Type 'yes' to apply these transfers: ")
+  if (!identical(tolower(trimws(answer)), "yes")) return(result)
   
   result$applied <- .transfer_run(alignment, previous = plan)
   result
