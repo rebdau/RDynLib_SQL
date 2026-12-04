@@ -277,12 +277,13 @@ plotMSn <- function(sql_path,
   row.nr <- ceiling(totalplots / col.nr)
   
   # Save and restore graphical parameters
-  oldpar <- par(no.readonly = TRUE)
+  oldpar <- par(c("mfrow", "mar", "mgp"))
   on.exit(par(oldpar), add = TRUE)
   
   par(
     mfrow = c(row.nr, col.nr),
-    mar = c(3, 4, 2, 1)
+    mar = c(2.5, 3, 2, 0.5),
+    mgp = c(1.8, 0.6, 0)
   )
   
   # Plot spectra
@@ -329,7 +330,7 @@ plotMSn <- function(sql_path,
       xlab = "m/z",
       ylab = "Ion intensity",
       main = plot_title,
-      ylim = c(0, if (base_peak > 0) base_peak * 1.15 else 1)
+      ylim = c(0, if (base_peak > 0) base_peak * 1.30 else 1)
     )
     
     # Optionally label peaks based on relative intensity
