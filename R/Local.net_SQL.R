@@ -29,6 +29,10 @@
 #'   attribute values. Colors are assigned automatically by default.
 #' @param show_legend Logical. Display the node color legend when
 #'   attribute-based coloring is used. Defaults to TRUE.
+#' @param layout Optional vector specifying the number of rows and
+#'   columns of the plotting layout. If NULL (default), networks are
+#'   arranged in a single row. If FALSE, the existing graphical
+#'   layout is preserved.
 #' @return Invisibly returns an igraph object containing the
 #'   visualized network.
 #'
@@ -48,14 +52,15 @@ Local.net_SQL <- function(net.lst,
                           png_width = 6000,
                           png_height = 3000,
                           png_res = 200,
-                          vertex_size = 8,
+                          vertex_size = 10,
                           label_size = 0.5,
                           edge_label_size = 0.4,
                           direction = c("outgoing", "incoming", "both"),
                           show_edge_labels = TRUE,
                           color_nodes = TRUE,
                           node_colors = NULL,
-                          show_legend = TRUE) {
+                          show_legend = TRUE,
+                          layout = NULL) {
   
   direction <- match.arg(direction)
   
@@ -75,9 +80,26 @@ Local.net_SQL <- function(net.lst,
   }
   
   # Adapt the number of plotting panels to the number of networks
-  old_par <- par(c("mfrow", "mar"))
-  on.exit(par(old_par), add = TRUE, after = FALSE)
-  par(mfrow = c(1, length(net.lst)), mar = c(1, 1, 2, 1))
+  # Define graphical layout
+  if (!identical(layout, FALSE)) {
+    
+    if (is.null(layout)) {
+      layout <- c(1, length(net.lst))
+    }
+    
+    if (!is.numeric(layout) ||
+        length(layout) != 2L ||
+        any(!is.finite(layout)) ||
+        any(layout < 1) ||
+        any(layout != floor(layout))) {
+      stop("layout must be NULL, FALSE or c(nrow, ncol).")
+    }
+    
+    old_par <- par(c("mfrow", "mar"))
+    on.exit(par(old_par), add = TRUE, after = FALSE)
+    
+    par(mfrow = layout, mar = c(1, 1, 2, 1))
+  }
   
   dbkey <- as.character(dbkey)
   local_net <- net.lst
@@ -106,7 +128,7 @@ Local.net_SQL <- function(net.lst,
       direction
     }
     names(local_net)[k] <- net_type
-    plot_title <- paste(net_type, "Network")
+    plot_title <- paste(net_type, "Network -", dbkey)
     
     # Support edge tables returned directly by net.addit_SQL()
     if ("normalized_coverage_weighted_fragment_count" %in% names(edges.net)) {
@@ -258,12 +280,6 @@ Local.net_SQL <- function(net.lst,
     )
     lay <- norm_coords(lay, xmin = -8, xmax = 8, ymin = -8, ymax = 8)
     
-    vertex_size <- if ("X2" %in% names(nodes.netloc)) {
-      scales::rescale(nodes.netloc$X2, to = c(77, 100))
-    } else {
-      rep(150, vcount(net))
-    }
-    
     seed_color <- rgb(1.0, 0.85, 0.20, 0.95)
     product_color <- rgb(1.0, 0.65, 0.75, 0.90)
     v_colors <- ifelse(V(net)$name == dbkey, seed_color, product_color)
@@ -324,7 +340,7 @@ Local.net_SQL <- function(net.lst,
       vertex.color = v_colors,
       vertex.frame.color = v_frame_colors,
       vertex.frame.width = v_frame_widths,
-      vertex.size = vertex_size,
+      vertex.size = vertex_size * 10,
       vertex.label = V(net)$name,
       vertex.label.cex = label_size,
       vertex.label.color = "black",

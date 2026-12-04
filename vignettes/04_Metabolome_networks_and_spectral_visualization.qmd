@@ -91,9 +91,9 @@ Two complementary types of metabolome networks can be constructed
 using RDynLib:
 
 - **Candidate Substrate–Product Pair (CSPP) networks**, calculated using
-  `calculate_CSPP_SQL()` and stored in the `CSPP` table.
+  `calculate_CSPP_SQL()` and stored in the `cspp` table.
 - **GNPS-like networks**, calculated using `calculate_GNPS_SQL()` and
-  stored in the `GNPS` table.
+  stored in the `gnps` table.
 
 As the relationships are stored in separate tables of the DynLib
 database, calculating or updating one network does not affect the other.
@@ -122,28 +122,19 @@ relationships.
 **Candidate Substrate–Product Pair (CSPP) networks** connect metabolites based on mass differences
 corresponding to predefined candidate biochemical transformations. Candidate
 substrate–product pairs are identified using accurate mass differences and
-retention time constraints. Fragmentation spectra are subsequently compared to
-evaluate the structural relatedness of the candidate substrates and products,
-based on shared fragment ions and neutral losses.
-
-TODO: introduce the function.
-When running `cspp.tot_SQL()` with `reset = TRUE`, all previously stored
-relationships for the selected experiment and the conversion types
-specified in the input file are removed before recalculation.
-Relationships corresponding to other conversion types are preserved.
-
-
-Here, we construct CSPP networks using the accurate MS1 mass differences
-and FT-MS pseudo-MS2 spectra from the `flax_ftneg` DynLib database.
+retention time constraints, defined in a ruleset for a selection of biochemical
+transformations. Fragmentation spectra are subsequently compared to evaluate the
+structural relatedness of the candidate substrates and products, based on shared
+fragment ions and neutral losses.
+Here, we construct CSPP networks using the accurate MS1 mass differences and
+FT-MS pseudo-MS2 spectra from the `flax_ftneg` DynLib database.
 
 ### Definition of candidate biochemical transformations
 
 The biochemical transformations considered in the CSPP analysis
-are specified in a configuration file. This file can be adapted
+are specified in a ruleset file. This file can be adapted
 to the biological context and the specialized metabolite classes
 of interest.
-
-TODO: add a reusable generic cspp.txt file to the RDynLib package (inst/extdata), without flaxseed specific conversions.
 
 Here, we use `cspp_flax.txt`, which includes common biochemical
 transformations such as methylation, oxygenation, glycosylation
@@ -216,7 +207,11 @@ for experiment `266` using the predefined biochemical transformations,
 optional charge correction and pseudo-MS2 spectra for spectral
 similarity scoring. The identified relationships and their associated
 similarity scores are stored in the `CSPP` table of the
-DynLib database.
+DynLib database. 
+When running `cspp.tot_SQL()` with `reset = TRUE` (default), all previously stored
+relationships for the selected experiment and the conversion types
+specified in the input file are removed before recalculation.
+Relationships corresponding to other conversion types are preserved.
 
 ```{r}
 #| message: false
@@ -250,7 +245,7 @@ of potential structural relationships.
 
 The `calculate_GNPS_SQL()` function calculates and ranks pairwise
 spectral similarities and stores the retained relationships in the
-`GNPS` table of the DynLib database. All previously stored
+`gnps` table of the DynLib database. All previously stored
 GNPS-like relationships for the selected experiment are removed
 before recalculation, while those of other experiments remain unchanged.
 
@@ -287,7 +282,7 @@ spectrum_type_ft <- "pseudo_MS2"
 ```
 
 
-
+Calculate GNPS-like relationships using the FTMS pseudo-MS2 spectra.
 ```{r}
 #| message: false
 #| results: "hide"
@@ -415,7 +410,8 @@ net_cspp_ft <- retrieve_network_SQL(
   min = 0,
   thr1 = 3,
   thr2 = 0.2,
-  thr3 = 0.3
+  thr3 = 0.3,
+  node_attribute ="annotation_status"
 )
 ```
 
@@ -429,7 +425,8 @@ net_gnps_ft <- retrieve_network_SQL(
   min = 0,
   thr1 = 3,
   thr2 = 0.3,
-  thr3 = 0.7
+  thr3 = 0.7,
+  node_attribute ="annotation_status"
 )
 ```
 
@@ -443,7 +440,8 @@ net_gnps_qtof <- retrieve_network_SQL(
   min = 0,
   thr1 = 3,
   thr2 = 0.3,
-  thr3 = 0.7
+  thr3 = 0.7,
+  node_attribute ="annotation_status"
 )
 ```
 
@@ -560,7 +558,7 @@ For larger networks, exporting the visualization to PDF facilitates detailed exp
 set.seed(123)
 
 Global.net_SQL(
-  net = net_cspp,
+  net = net_cspp_ft,
   nettype = "CSPP",
   show_labels = TRUE,
   show_isolated = FALSE,
@@ -577,11 +575,53 @@ Global.net_SQL(
 
 ## Local network visualization
 
-From the global network, we can identify clusters of interconnected compounds (connected components) and retrieve the corresponding compound identifiers (compound_id). We can then focus on specific regions of the network using the Local.net_SQL() function, which extracts and visualizes the network surrounding a selected compound up to a specified number of successive connections.
+From the global network, we can identify clusters of interconnected compounds
+(connected components) and retrieve the corresponding compound identifiers
+(compound_id). Attribute-based node coloring facilitates the identification of
+annotated compounds, compounds belonging to specific chemical classes, or
+compounds of interest based on other criteria, such as
+differential accumulation, stable isotope incorporation or time-course
+clustering. 
+
+We can then focus on specific regions of the network using the
+`Local.net_SQL()` function, which extracts and visualizes the network
+surrounding a selected compound up to a specified number of
+successive connections (`nr_of_seq`).
+
+Multiple local networks, including networks of different types
+(CSPP and GNPS-like), can be plotted side by side to facilitate exploration and
+comparison of structural and biochemical relationships. The arrangement of multiple plots can be customized using the
+`layout` argument. Depending on the size and density of the
+networks, node size, node label size and edge label size can
+also be adjusted using the `vertex_size`, `label_size` and
+`edge_label_size` arguments, respectively.
+
+### Local CSPP network exploration
+
+Because CSPP networks are directed, local network exploration can
+be performed in different directions using the `direction` argument.
+
+#### Outgoing connections
+Following outgoing connections allows us to explore potential
+products of successive biochemical transformations starting
+from the selected compound.
 
 ```{r}
 local_cspp <- Local.net_SQL(
-  net.lst = net_cspp,
+  net.lst = net_cspp_ft,
+  dbkey = 101280,
+  nr_of_seq = 3,
+  direction = "outgoing",
+  show_edge_labels = TRUE
+)
+```
+#### Incoming connections
+Following incoming connections allows us to explore potential
+substrates and upstream biochemical transformations leading
+to the selected compound.
+```{r}
+local_cspp <- Local.net_SQL(
+  net.lst = net_cspp_ft,
   dbkey = 101280,
   nr_of_seq = 3,
   direction = "incoming",
@@ -589,66 +629,131 @@ local_cspp <- Local.net_SQL(
 )
 ```
 
+#### Connections in both directions
+Exploring connections in both directions provides a more comprehensive
+view of the biochemical neighborhood of the selected compound.
+As the number of connected compounds can increase rapidly, we
+reduce the number of successive connections to two, and reduce the vertex size.
 ```{r}
 local_cspp <- Local.net_SQL(
-  net.lst = list(CSPP = net_cspp),
+  net.lst = net_cspp_ft,
   dbkey = 101280,
-  nr_of_seq = 3,
-  direction = "outgoing",
+  nr_of_seq = 2,
+  direction = "both",
   show_edge_labels = TRUE,
   vertex_size = 8,
   label_size = 0.5,
   edge_label_size = 0.4
 )
 ```
-
+### Local GNPS-like network exploration
+Local GNPS-like networks allow us to explore groups of compounds
+with similar fragmentation spectra, independently of predefined
+biochemical transformations. Since these networks are undirected,
+the `direction` argument does not affect their exploration.
 
 ```{r}
 local_cspp <- Local.net_SQL(
-  net.lst = list(CSPP = net_cspp),
+  net.lst = net_gnps_ft,
   dbkey = 101280,
   nr_of_seq = 3,
-  direction = "outgoing",
-  show_edge_labels = TRUE
+  show_edge_labels = FALSE
+)
+```
+### Plotting multiple local networks
+
+#### Exploration of all compounds within a connected component
+
+As an example of how side-by-side visualization can facilitate network exploration, we extract all compound identifiers from the connected component of the global CSPP network containing compound 101280. For each of these compounds, we visualize its immediate biochemical neighborhood (nr_of_seq = 1), considering both incoming and outgoing connections. The resulting local networks are exported to a multi-page PDF, arranged in three columns and five rows per page.
+
+```{r}
+components_cspp <- igraph::components(g_cspp_ft, mode = "weak")
+
+component_id <- components_cspp$membership["101280"]
+
+component_compounds <- names(components_cspp$membership)[
+  components_cspp$membership == component_id
+]
+
+component_compounds
+```
+
+For each compound within this component, we visualize its direct
+neighbors (`nr_of_seq = 1`), considering both incoming and outgoing
+connections. The resulting local networks are exported to a
+multi-page PDF, with up to 15 networks per page, arranged in
+five rows and three columns. By setting `layout = FALSE`,
+we preserve the graphical arrangement defined outside the
+`Local.net_SQL()` function.
+
+```{r}
+#| eval: false
+
+pdf(
+  file = here::here("data", "Local_CSPP_component_101280.pdf"),
+  width = 15,
+  height = 25
+)
+
+# Define the plotting arrangement
+par(mfrow = c(5, 3), mar = c(1, 1, 2, 1))
+
+# Plot the local network of each compound within the component
+for (id in component_compounds) {
+  Local.net_SQL(
+    net.lst = net_cspp_ft,
+    dbkey = id,
+    nr_of_seq = 1,
+    direction = "both",
+    show_edge_labels = TRUE,
+    vertex_size = 5,
+    label_size = 1,
+    edge_label_size = 0.7,
+    layout = FALSE
+  )
+}
+
+dev.off()
+```
+
+
+### Comparison of CSPP and GNPS-like networks
+
+As another example of side-by-side visualization, we compare
+the CSPP and GNPS-like networks surrounding the same compound,
+restricting the exploration to its direct neighbors
+(`nr_of_seq = 1`).
+
+While edge labels in CSPP networks indicate predefined biochemical
+transformation codes, those in GNPS-like networks indicate the
+absolute m/z differences between connected compounds, rounded
+to two decimal places.
+
+```{r}
+#| fig-width: 20
+#| fig-height: 8
+
+local_combined <- Local.net_SQL(
+  net.lst = list(net_cspp_ft, net_gnps_ft),
+  dbkey = 101280,
+  nr_of_seq = 1,
+  direction = "both",
+  vertex_size = 5,
+  label_size = 1,
+  edge_label_size = 0.6
 )
 ```
 
-Then we update the cspp table:
-```{r}
-#| message: false
-#| results: "hide"
-#| warning: false
-cspp.tot_SQL(flax_ftneg, 266, mzerr = 0.01,
-                         cspp = cspp_ft, peakwidth = 0.1, IntThres  = 0, mz_tol = 0.5,
-                         dot_thresh = 0, spectrum_type = "pseudo_MS2",  
-                         min_common = 0, charge_file = charge_file)
-```
-
-Update the gnps table:
-```{r}
-#| message: false
-#| results: "hide"
-#| warning: false
-conv.GNPS_SQL(sql_path= flax_ftneg, expid = 266, peakwidth = 0.2, mzerr = 0.015,
-              min = 5, adduct = 60.0211, thr1 = 2, thr2 = 0.1, thr3 = 0.3,
-              spectrum_type = "individual", IntThres = 0)
-```
+This example illustrates the complementarity of the two network construction
+approaches. The GNPS-like network reveals strong spectral similarities between
+compounds that are not connected through any of the predefined biochemical
+transformations. Conversely, the CSPP network reveals candidate biochemical
+relationships between compounds whose pseudo-MS2 spectra are not sufficiently
+similar to establish a GNPS-like connection.
 
 
 
 
-
-Next we visualize the CSPP and GNPS network of 101238 compound from ftms neg:
-```{r}
-#| message: false
-#| results: "hide"
-#| warning: false
-#| #| dev: svg
-#| fig-width: 20
-#| fig-height: 15
-Overall.net_SQL(sql_path = flax_ftneg, exp.id = 266, dbkey = 101280, min = 0,
-                nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
-```
 
 
 
