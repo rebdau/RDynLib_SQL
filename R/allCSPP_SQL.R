@@ -3,37 +3,32 @@
 #' @description
 #' allCSPP_SQL() connects to a SQLite database, retrieves CSPP-based 
 #' relationships between compounds for a given experiment (exp.id), parses 
-#' pairwise similarity information from the gnps_add table, filters the results 
+#' pairwise similarity information from the cspp table, filters the results 
 #' using defined thresholds (thr1, thr2, thr3).
 #' 
 #' @param sql_path 'character(1)' path to the sqlite database.
 #' 
 #' @param exp.id 'number(1)' experiment to use for network generation.
 #' 
-#' @param nr_col number of columns in the compound_add table.
-#' 
-#' @param thr1 'number(1)' minimum number of product ions (varying between 0 
-#' and 1) of one CID spectrum that can be traced in another CID spectrum,
-#' set on 1 by default.
-#' 
-#' @param thr2 'number(1)' dot product threshold for the common ions 
-#' between two CID spectra, set on 0.9 by default.
-#' 
-#' @param thr3 'number(1)' average of the dot products obtained for the common 
-#' product ions and the common neutral losses, by default set on 0.4.
-#' 
+#' @param thr1 Numeric. Minimum number of matched fragment ions.
+#'
+#' @param thr2 Numeric between 0 and 1. Minimum mean fragment
+#'   coverage across the two compared spectra.
+#'
+#' @param thr3 Numeric between 0 and 1. Minimum mean of the
+#'   fragment ion and neutral loss dot product similarity scores.
+#'   
 #' @returns a data frame of compound pairs with their associated CSPP similarity
 #'          metrics.
 #'          
 #' @import DBI
 #' @import RSQLite
 #' 
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #' 
 #' @export
 allCSPP_SQL <- function(sql_path,
                         exp.id,
-                        nr_col = NULL,
                         thr1 = 0,
                         thr2 = 0,
                         thr3 = 0) {
@@ -51,20 +46,20 @@ allCSPP_SQL <- function(sql_path,
   }
   
   comp_ids <- as.character(compounds$compound_id)
-  compound_add <- data.table::as.data.table(
-    DBI::dbReadTable(con, "compound_add")
+  cspp <- data.table::as.data.table(
+    DBI::dbReadTable(con, "cspp")
   )
-  compound_add <- compound_add[as.character(compound_id) %in% comp_ids]
+  cspp <- cspp[as.character(compound_id) %in% comp_ids]
   
-  cols <- setdiff(names(compound_add), "compound_id")
+  cols <- setdiff(names(cspp), "compound_id")
   res_list <- list()
   k <- 1L
   
-  for (i in seq_len(nrow(compound_add))) {
-    sub_id <- compound_add$compound_id[i]
+  for (i in seq_len(nrow(cspp))) {
+    sub_id <- cspp$compound_id[i]
     
     for (col in cols) {
-      cell <- compound_add[[col]][i]
+      cell <- cspp[[col]][i]
       if (is.na(cell) || !nzchar(cell)) {
         next
       }

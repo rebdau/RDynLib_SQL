@@ -3,24 +3,20 @@
 #' @description
 #' allGNPS_SQL() connects to a SQLite database, retrieves GNPS-based 
 #' relationships between compounds for a given experiment (exp.id), parses 
-#' pairwise similarity information from the gnps_add table, filters the results 
+#' pairwise similarity information from the gnps table, filters the results 
 #' using defined thresholds (thr1, thr2, thr3).
 #' 
 #' @param sql_path 'character(1)' path to the sqlite database.
 #' 
 #' @param exp.id 'number(1)' experiment to use for network generation.
 #' 
-#' @param nr_col number of columns in the gnps_add table.
-#' 
-#' @param thr1 'number(1)' minimum number of product ions (varying between 0 
-#' and 1) of one CID spectrum that can be traced in another CID spectrum,
-#' set on 1 by default.
-#' 
-#' @param thr2 'number(1)' dot product threshold for the common ions 
-#' between two CID spectra, set on 0.9 by default.
-#' 
-#' @param thr3 'number(1)' average of the dot products obtained for the common 
-#' product ions and the common neutral losses, by default set on 0.4.
+#' @param thr1 Numeric. Minimum number of matched fragment ions.
+#'
+#' @param thr2 Numeric between 0 and 1. Minimum mean fragment
+#'   coverage across the two compared spectra.
+#'
+#' @param thr3 Numeric between 0 and 1. Minimum mean of the
+#'   fragment ion and neutral loss dot product similarity scores.
 #' 
 #' @returns a data frame of compound pairs with their associated GNPS similarity
 #'          metrics.
@@ -28,25 +24,24 @@
 #' @import DBI
 #' @import RSQLite
 #' 
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #' 
 #' @export
 allGNPS_SQL <- function(sql_path,
                         exp.id,
-                        nr_col = 6,
-                        thr1 = 1,
-                        thr2 = 0.9,
-                        thr3 = 0.4) {
+                        thr1 = 0,
+                        thr2 = 0,
+                        thr3 = 0) {
   con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   
   empty <- data.frame(
     compid.sub = integer(),
     compid.prod = integer(),
-    mass.diff = numeric(),
+    mz_diff = numeric(),
     ions.prod = integer(),
-    ave.common = numeric(),
-    ave.dot = numeric(),
+    mean_fragment_coverage = numeric(),
+    score = numeric(),
     matched_fragments_count = integer(),
     fragment_score = numeric(),
     neutral_loss_score = numeric(),
@@ -56,7 +51,7 @@ allGNPS_SQL <- function(sql_path,
     product_neutral_loss_coverage = numeric()
   )
   
-  if (!DBI::dbExistsTable(con, "gnps_add")) {
+  if (!DBI::dbExistsTable(con, "gnps")) {
     return(empty)
   }
   
@@ -66,25 +61,21 @@ allGNPS_SQL <- function(sql_path,
     params = list(exp.id)
   )
   
-  gnps_add <- DBI::dbReadTable(con, "gnps_add")
-  gnps_add <- gnps_add[
-    gnps_add$compound_id %in% compounds$compound_id, , drop = FALSE
+  gnps <- DBI::dbReadTable(con, "gnps")
+  gnps <- gnps[
+    gnps$compound_id %in% compounds$compound_id, , drop = FALSE
   ]
-  
-  if (is.null(nr_col)) {
-    nr_col <- ncol(gnps_add)
-  }
   
   slot_names <- intersect(
     paste0("GNPS_", seq_len(5L)),
-    head(names(gnps_add), nr_col)
+    names(gnps)
   )
   
   rows <- list()
   
-  for (i in seq_len(nrow(gnps_add))) {
+  for (i in seq_len(nrow(gnps))) {
     for (slot in slot_names) {
-      cell <- gnps_add[[slot]][i]
+      cell <- gnps[[slot]][i]
       if (is.na(cell) || !nzchar(cell)) {
         next
       }
@@ -113,17 +104,21 @@ allGNPS_SQL <- function(sql_path,
       } else {
         forward <- as.numeric(fields[8L])
         reverse <- as.numeric(fields[9L])
-        mean_coverage <- as.numeric(fields[2L])
-        score <- as.numeric(fields[3L])
+        mean_coverage <- round((forward + reverse) / 2, 3)
+        
+        score <- round(
+          (as.numeric(fields[6L]) + as.numeric(fields[7L])) / 2,
+          3
+        )
       }
       
       rows[[length(rows) + 1L]] <- data.frame(
-        compid.sub = as.integer(gnps_add$compound_id[i]),
+        compid.sub = as.integer(gnps$compound_id[i]),
         compid.prod = product_id,
-        mass.diff = as.numeric(parts[3L]),
+        mz_diff = as.numeric(parts[3L]),
         ions.prod = as.integer(fields[1L]),
-        ave.common = mean_coverage,
-        ave.dot = score,
+        mean_fragment_coverage = mean_coverage,
+        score = score,
         matched_fragments_count = as.integer(fields[5L]),
         fragment_score = as.numeric(fields[6L]),
         neutral_loss_score = as.numeric(fields[7L]),
@@ -143,7 +138,9 @@ allGNPS_SQL <- function(sql_path,
   
   keep <- with(
     edges,
-    ions.prod > thr1 & ave.common > thr2 & ave.dot > thr3
+    matched_fragments_count >= thr1 &
+      mean_fragment_coverage >= thr2 &
+      score >= thr3
   )
   edges <- edges[which(keep), , drop = FALSE]
   

@@ -32,7 +32,7 @@ CSPPintoDynLib<-function(inp.x,comp_add,thr1,thr2){
 	 cspp_conv<-c()
 	 j=3
 	 while (j<=length(compid_sub)){
-	  # For a particular row (i.e. m/z feature) in compound_add.txt, go through all
+	  # For a particular row (i.e. m/z feature) in cspp.txt, go through all
 	  # conversions, and check for which of them a CSPP was found, add them to cspp_res 
 	  if(1%in%grep("!!",compid_sub[j])){  
 	   cspp_inf<-strsplit(as.character(compid_sub[j]),"!")
