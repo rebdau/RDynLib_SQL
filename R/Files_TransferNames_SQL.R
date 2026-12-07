@@ -25,9 +25,7 @@
 #' 
 #' @export
 Files_TransferNames_SQL <- function(sqlite_dir, assoc_path) {
-  
-  library(DBI)
-  library(RSQLite)
+
   
   Assoc <- read.table(
     assoc_path,

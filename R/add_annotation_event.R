@@ -8,7 +8,7 @@
 #' \code{reference} is also accepted.
 #'
 #' @details
-#' A record with the same compound ID and date updates the existing row.
+#' Each record is inserted with a new annotation ID, including on the same date.
 #' Existing transfer events stored in \code{annotation_events} are preserved.
 #' Rows whose compound IDs are absent from \code{ms_compound} are skipped.
 #'
@@ -51,11 +51,7 @@ add_annotation_event <- function(sql_path, csv_file) {
     sql <- '
       INSERT INTO annotation_history (expid, compound_id, date, type, description, "references")
       VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(compound_id, date) DO UPDATE SET
-        expid = excluded.expid,
-        type = excluded.type,
-        description = excluded.description,
-        "references" = excluded."references"
+
     '
     for (i in seq_len(nrow(annot))) {
       DBI::dbExecute(con, sql, params = unname(as.list(annot[i, required])))

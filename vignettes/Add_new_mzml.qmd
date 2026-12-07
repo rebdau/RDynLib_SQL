@@ -131,6 +131,8 @@ grid()
 ftms <- findChromPeaks(ftms, CentWaveParam(peakwidth = c(20, 80),
                                             integrate = 2, snthresh = 2))
 ```
+
+
 ```{r}
 pks <- chromPeaks(ftms)
 quantile(unname(pks[, "rtmax"] - pks[, "rtmin"]))
@@ -329,6 +331,7 @@ createSpectraSQLite(
     sps = ftms_all_herba,
     dbfile = dbfile,
     date = '01/06/2015',
+    user_initials = "AM",
     user = 'ament',
     machine = 'LTQ_Orbitrap',
     column = 'Waters_Sunfire_C18',

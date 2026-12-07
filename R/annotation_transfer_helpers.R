@@ -44,9 +44,9 @@
 
 #' @title Prepare SQLite queries for annotation transfer
 #'
-#' @description Prepares queries that read the aligned compounds,
-#' their experiment metadata, and prior transfer events. These records
-#' capture the database state used to evaluate transfers in both directions.
+#' @description Binds schema and snapshot queries to an open connection.
+#' Snapshots include compound data, experiment metadata, and prior transfer
+#' events.
 #'
 #' @param con Open SQLite connection, with the second database attached if
 #'   needed.
@@ -84,14 +84,19 @@
   # Read transfer snapshots for the requested compounds, newest first.
   read_events <- function(schema, ids) {
     events <- list()
-    if ("annotation_events" %in% fields(schema, "annotation_history")) {
+    history_fields <- fields(schema, "annotation_history")
+    if (length(history_fields)) {
+      legacy <- if ("annotation_events" %in% history_fields) "annotation_events" else "NULL"
       rows <- fetch(table_id(schema, "annotation_history"),
-                    "CAST(compound_id AS TEXT) AS recipient_id, date, annotation_events",
+                    paste("CAST(compound_id AS TEXT) AS recipient_id, annotation_id, date,",
+                          "CASE WHEN type = 'alignment' THEN description END AS description,",
+                          legacy, "AS legacy_events"),
                     "compound_id", ids)
-      newest <- order(as.Date(rows$date, format = "%d/%m/%Y"), decreasing = TRUE)
-      for (i in newest[!is.na(rows$annotation_events[newest])]) {
+      newest <- order(as.Date(rows$date, format = "%d/%m/%Y"), rows$annotation_id, decreasing = TRUE)
+      for (i in newest) {
         id <- rows$recipient_id[i]
-        lines <- strsplit(rows$annotation_events[i], "\n", fixed = TRUE)[[1L]]
+        payload <- c(rows$description[i], rows$legacy_events[i])
+        lines <- unlist(strsplit(payload[!is.na(payload)], "\n", fixed = TRUE), use.names = FALSE)
         for (line in rev(lines)) {
           event <- tryCatch(jsonlite::fromJSON(line), error = function(e) NULL)
           if (is.list(event) && identical(event$type, "alignment") &&
@@ -124,13 +129,15 @@
     cols <- fields(schema, "ms_compound")
     absent <- setdiff(compound_fields, cols)
     if (length(absent)) stop("Missing ms_compound columns in ", schema, ": ", paste(absent, collapse = ", "))
-    has_status <- "annotation_status" %in% cols
+    if (!"annotation_status" %in% cols) {
+      stop("ms_compound.annotation_status is missing in ", schema,
+           ". Run add_annotation_status_SQL() before transferring annotations.")
+    }
     ids_as_text <- c("compound_id", "expid")
     compound_select <- paste(c(sprintf("CAST(%s AS TEXT) AS %s", ids_as_text, ids_as_text),
                                quote_id(setdiff(compound_fields, ids_as_text)),
-                               if (has_status) "annotation_status"), collapse = ", ")
+                               "annotation_status"), collapse = ", ")
     compounds <- fetch(table_id(schema, "ms_compound"), compound_select, "compound_id", ids)
-    if (!has_status) compounds$annotation_status <- .transfer_legacy_status(compounds$name)
     if (any(!compounds$annotation_status %in% c("missing", "provisional", "curated")) ||
         any(compounds$annotation_status != "missing" & .transfer_missing_value(compounds$name))) {
       stop("Invalid annotation status or missing annotated name in ", schema, ".")
@@ -158,11 +165,19 @@
       table_id(schema, "experiment"), exp_select, exp_cols[["expid"]], compounds$expid[!is.na(compounds$expid)]
     )
     if (anyDuplicated(experiments$expid)) stop("Duplicate experiment IDs in ", schema, ".")
-    list(compounds = compounds, experiments = experiments, events = read_events(schema, ids),
-         has_status = has_status)
+    list(compounds = compounds, experiments = experiments, events = read_events(schema, ids))
   }
   list(schemas = schemas, target_schema = target_schema, read_snapshot = read_snapshot,
        quote_id = quote_id, table_id = table_id)
+}
+
+# Strip generated wrappers while preserving the compound name and its qualifiers.
+.transfer_label_key <- function(name) {
+  name <- .transfer_normalize(name)
+  name <- sub("^! (.*) ! [^!]+ ! [^!]+$", "\\1", name)
+  number <- "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"
+  name <- sub(paste0("^![0-9]+!", number, "!"), "", name, perl = TRUE)
+  .transfer_normalize(gsub("[\\h\\v]+", " ", name, perl = TRUE))
 }
 
 #' @title Plan bidirectional annotation transfers
@@ -234,21 +249,23 @@
       category <- if (source_status == "missing") "missing_source" else
         paste(source_status, "to", recipient_status, sep = "_")
       counts[category] <- counts[category] + 1L
-      if (source_status == "missing" ||
-          (source_status == "provisional" && recipient_status == "curated")) next
+      if (source_status == "missing") next
       
       report <- setNames(list(
         src$db, src$expid, src$exp$experiment_accession, src$id, src$accession,
         s$name, source_status, dest$db, dest$expid, dest$exp$experiment_accession,
         dest$id, dest$accession, d$name, recipient_status, NA_character_, ""
       ), report_columns)
-      source_name <- .transfer_normalize(s$name)
+      source_name <- .transfer_label_key(s$name)
       source_structure <- structure_values(s)
       different <- structural[which(source_structure != structure_values(d))]
-      if (recipient_status == "curated") {
-        reasons <- if (identical(source_name, .transfer_normalize(d$name))) character() else "Different curated names"
-        if (length(different)) reasons <- c(reasons, paste("Different", different))
-        if (length(reasons)) {
+      if (recipient_status == "curated" &&
+          (!identical(source_name, .transfer_label_key(d$name)) || length(different))) {
+        if (source_status == "curated") {
+          reasons <- c(
+            if (!identical(source_name, .transfer_label_key(d$name))) "Different curated names",
+            if (length(different)) paste("Different", different)
+          )
           report$reason <- paste(reasons, collapse = "; ")
           conflicts[[length(conflicts) + 1L]] <- report
         }
@@ -267,16 +284,21 @@
       proposals[[length(proposals) + 1L]] <- list(
         src = src, dest = dest, report = report, structure = proposed,
         evidence = as.list(Assoc[i, alignment$supporting, drop = FALSE]),
-        signature = .transfer_json(list(name = source_name, structure = source_structure))
+        label_key = source_name, structure_key = source_structure
       )
     }
   }
   
   keys <- vapply(proposals, function(p) .transfer_json(list(p$dest$schema, p$dest$id)), character(1))
   for (group in split(proposals, keys)) {
-    signatures <- vapply(group, `[[`, character(1), "signature")
+    labels <- vapply(group, `[[`, character(1), "label_key")
+    structures <- do.call(rbind, lapply(group, `[[`, "structure_key"))
+    disagree <- any(vapply(seq_along(structural), function(j) {
+      values <- structures[, j]
+      length(unique(values[!is.na(values)])) > 1L
+    }, logical(1)))
     reports <- lapply(group, `[[`, "report")
-    if (length(unique(signatures)) > 1L ||
+    if (length(unique(labels)) > 1L || disagree ||
         any(nzchar(vapply(reports, `[[`, character(1), "reason")))) {
       for (report in reports) {
         if (!nzchar(report$reason)) report$reason <- "Competing source annotations"
@@ -285,32 +307,62 @@
       next
     }
     
-    # Equivalent proposals use a stable source independent of TSV row order.
-    donor_keys <- vapply(group, function(p) {
-      .transfer_json(list(p$src$exp$experiment_accession, p$src$accession, p$src$schema, p$src$id))
-    }, character(1))
-    best <- order(donor_keys, method = "radix")[1L]
-    p <- group[[best]]
-    p$evidence <- unname(unique(lapply(group[donor_keys == donor_keys[best]], `[[`, "evidence")))
-    d <- p$dest$current
-    label <- p$report$transferred_name
-    # Match the label at the start, between suffixes, or at the end.
-    label_present <- !is.na(d$name) && (
-      endsWith(paste0(" ", d$name), paste0(" ", label)) ||
-        grepl(paste0(" ", label, " ! "), paste0(" ", d$name), fixed = TRUE))
-    recipient_missing <- d$annotation_status == "missing"
-    after <- d
-    if (recipient_missing) after$name <- label
-    if (!recipient_missing && !label_present) after$name <- paste(d$name, label)
-    after$annotation_status <- "provisional"
-    fill <- !is.na(p$structure) & (recipient_missing | is.na(structure_values(d)))
-    after[structural[fill]] <- p$structure[fill]
-    if (identical(.transfer_json(after), .transfer_json(d))) next
+    recipient <- group[[1L]]$dest
+    history <- snapshots[[recipient$schema]]$events[[recipient$id]]
+    current <- recipient$current
+    label_key <- labels[[1L]]
+    recorded_label <- function(event) {
+      if (!is.null(event$annotation_label)) return(event$annotation_label)
+      if (!is.null(event$transferred_name)) return(.transfer_label_key(event$transferred_name))
+      NA_character_
+    }
+    # Count a historical label only if its full transfer text is still in the name.
+    name_present <- label_key %in% .transfer_label_key(current$name) ||
+      any(vapply(history, function(event) {
+        label <- event$transferred_name
+        !is.null(label) && !is.na(current$name) &&
+          identical(recorded_label(event), label_key) &&
+          (endsWith(paste0(" ", current$name), paste0(" ", label)) ||
+             grepl(paste0(" ", label, " ! "), paste0(" ", current$name), fixed = TRUE))
+      }, logical(1)))
     
-    p$after <- after
-    p$report$reason <- if (recipient_missing) "Replace missing name" else
-      "Append to provisional annotation"
-    writes[[length(writes) + 1L]] <- p
+    donors <- vapply(group, function(p) p$src$accession, character(1))
+    for (donor in sort(unique(donors), method = "radix")) {
+      same_source <- group[donors == donor]
+      p <- same_source[[1L]]
+      already_recorded <- any(vapply(history, function(event) {
+        identical(event$type, "alignment") &&
+          identical(event$source_compound_accession, donor) &&
+          identical(event$recipient_compound_accession, recipient$accession) &&
+          identical(recorded_label(event), label_key)
+      }, logical(1)))
+      if (already_recorded) next
+      
+      p$evidence <- unname(unique(lapply(same_source, `[[`, "evidence")))
+      p$dest$current <- current
+      after <- current
+      reason <- "Record corroborating evidence"
+      if (current$annotation_status != "curated") {
+        missing_name <- current$annotation_status == "missing"
+        if (missing_name || !name_present) {
+          label <- p$report$transferred_name
+          after$name <- if (missing_name) label else paste(current$name, label)
+          reason <- if (missing_name) "Replace missing name" else "Append to provisional annotation"
+          name_present <- TRUE
+        }
+        after$annotation_status <- "provisional"
+        fill <- !is.na(p$structure) & (missing_name | is.na(structure_values(current)))
+        after[structural[fill]] <- p$structure[fill]
+        if (identical(reason, "Record corroborating evidence") &&
+            !identical(.transfer_json(after), .transfer_json(current))) {
+          reason <- "Fill missing structure and record corroborating evidence"
+        }
+      }
+      p$after <- after
+      p$report$reason <- reason
+      writes[[length(writes) + 1L]] <- p
+      current <- after
+    }
   }
   
   empty_report <- as.data.frame(setNames(rep(list(character()), length(report_columns)),
@@ -344,24 +396,7 @@
   }
   quote_id <- db$quote_id
   recipients <- vapply(checked$writes, function(p) p$dest$schema, character(1))
-  for (schema in db$schemas) {
-    if (!checked$snapshots[[schema]]$has_status) {
-      compound_table <- table_id(schema, "ms_compound")
-      execute("ALTER TABLE %s ADD COLUMN annotation_status TEXT NOT NULL DEFAULT 'missing'
-               CHECK (annotation_status IN ('missing', 'provisional', 'curated'))",
-              compound_table)
-      old <- DBI::dbGetQuery(con, sprintf(
-        "SELECT CAST(compound_id AS TEXT) AS compound_id, name FROM %s", compound_table))
-      status <- .transfer_legacy_status(old$name)
-      named <- status != "missing"
-      if (any(named)) {
-        execute("UPDATE %s SET annotation_status = ? WHERE compound_id = ?", compound_table,
-                params = list(status[named], old$compound_id[named]))
-      }
-    }
-    
-    if (schema %in% recipients) .ensure_annotation_history(con, schema)
-  }
+  for (schema in unique(recipients)) .ensure_annotation_history(con, schema)
   
   date <- format(Sys.Date(), "%d/%m/%Y")
   for (p in checked$writes) {
@@ -375,25 +410,24 @@
       source_database = s$db, source_machine = s$exp$machine,
       source_mode = s$exp$mode, source_experiment_accession = s$exp$experiment_accession,
       source_compound_accession = s$accession, recipient_compound_accession = d$accession,
-      transferred_name = p$report$transferred_name,
+      transferred_name = p$report$transferred_name, annotation_label = p$label_key,
       source_structure = p$structure,
       written_structure = p$after[transferred_fields],
       alignment = p$evidence,
       before_annotation = .transfer_json(d$current), after_annotation = .transfer_json(p$after)
     ))
-    write_fields <- c("name", "annotation_status", transferred_fields)
-    assignments <- paste(paste0(quote_id(write_fields), " = ?"), collapse = ", ")
-    n <- execute("UPDATE %s SET %s WHERE compound_id = ? AND expid = ?",
-                 table_id(d$schema, "ms_compound"), assignments,
-                 params = c(unname(p$after[write_fields]), list(d$id, d$expid)))
-    if (n != 1L) stop("Could not update the verified recipient ", d$id, ".")
+    if (!identical(.transfer_json(p$after), .transfer_json(d$current))) {
+      write_fields <- c("name", "annotation_status", transferred_fields)
+      assignments <- paste(paste0(quote_id(write_fields), " = ?"), collapse = ", ")
+      n <- execute("UPDATE %s SET %s WHERE compound_id = ? AND expid = ?",
+                   table_id(d$schema, "ms_compound"), assignments,
+                   params = c(unname(p$after[write_fields]), list(d$id, d$expid)))
+      if (n != 1L) stop("Could not update the verified recipient ", d$id, ".")
+    }
     
     execute(
       "INSERT INTO %s (expid, compound_id, date, type, description, annotation_events)
-       VALUES (?, ?, ?, 'alignment', ?, ?)
-       ON CONFLICT(compound_id, date) DO UPDATE SET annotation_events =
-         CASE WHEN coalesce(annotation_events, '') = '' THEN excluded.annotation_events
-              ELSE annotation_events || char(10) || excluded.annotation_events END",
+       VALUES (?, ?, ?, 'alignment', ?, ?)",
       table_id(d$schema, "annotation_history"),
       params = list(d$expid, d$id, date, p$report$transferred_name, event))
   }
@@ -426,19 +460,6 @@
   x <- .transfer_normalize(x)
   is.na(x) | toupper(x) %in% c("NULL", "NA", "N/A")
 }
-#' @title Infer annotation status from legacy names
-#'
-#' @description Classifies missing names as missing, names starting with an
-#' exclamation mark as provisional, and other names as curated.
-#'
-#' @param x Stored compound names.
-#' @return A character vector of annotation statuses.
-#' @author Ahlam Mentag
-#' @noRd
-.transfer_legacy_status <- function(x) {
-  ifelse(.transfer_missing_value(x), "missing",
-         ifelse(startsWith(.transfer_normalize(x), "!"), "provisional", "curated"))
-}
 #' @title Serialize transfer data to JSON
 #'
 #' @description Encodes missing values as JSON null and retains numeric
@@ -454,8 +475,8 @@
 
 #' @title Prepare the annotation history table
 #'
-#' @description Creates or migrates the table and enforces a unique compound
-#' ID and date pair. The caller manages the connection and transaction.
+#' @description Creates or migrates the table to store one row per annotation
+#' event. The caller manages the connection and transaction.
 #'
 #' @param con Open writable SQLite connection.
 #' @param schema SQLite schema containing the table. Defaults to \code{main}.
@@ -470,8 +491,7 @@
       annotation_id INTEGER PRIMARY KEY AUTOINCREMENT, expid INTEGER,
       compound_id INTEGER NOT NULL REFERENCES ms_compound(compound_id),
       date TEXT NOT NULL, type TEXT, description TEXT, "references" TEXT,
-      annotation_events TEXT,
-      UNIQUE(compound_id, date)
+      annotation_events TEXT
     )', history))
   
   columns <- DBI::dbGetQuery(con, sprintf("PRAGMA %s.table_info(annotation_history)", schema))$name
@@ -484,15 +504,58 @@
     DBI::dbExecute(con, paste("ALTER TABLE", history, "ADD COLUMN annotation_events TEXT"))
   }
   
-  duplicates <- DBI::dbGetQuery(con, sprintf("
-    SELECT compound_id, date FROM %s
-    GROUP BY compound_id, date HAVING COUNT(*) > 1 LIMIT 1", history))
-  if (nrow(duplicates)) {
-    stop("Cannot create UNIQUE constraint: duplicate (compound_id, date) pairs exist in annotation_history.")
+  # Older versions enforced one row per compound and date. Remove that rule.
+  indexes <- DBI::dbGetQuery(con, sprintf("PRAGMA %s.index_list(annotation_history)", schema))
+  daily <- vapply(indexes$name, function(index) {
+    key <- DBI::dbGetQuery(con, sprintf("PRAGMA %s.index_info(%s)", schema,
+                                        DBI::dbQuoteIdentifier(con, index)))$name
+    identical(sort(key), c("compound_id", "date")) && length(key) == 2L
+  }, logical(1)) & indexes$unique == 1L
+  for (index in indexes$name[daily & indexes$origin == "c"]) {
+    DBI::dbExecute(con, sprintf("DROP INDEX %s.%s", schema, DBI::dbQuoteIdentifier(con, index)))
   }
-  DBI::dbExecute(con, sprintf("
-    CREATE UNIQUE INDEX IF NOT EXISTS %s.idx_annotation_compound_date
-    ON annotation_history(compound_id, date)", schema))
+  
+  if (any(daily & indexes$origin != "c")) {
+    catalog <- paste0(schema, ".sqlite_master")
+    objects <- DBI::dbGetQuery(con, sprintf("
+      SELECT type, name, sql FROM %s
+      WHERE tbl_name = 'annotation_history' COLLATE NOCASE AND sql IS NOT NULL", catalog))
+    definition <- objects$sql[objects$type == "table"]
+    migrated <- sub(
+      ",[[:space:]]*UNIQUE[[:space:]]*[(][[:space:]]*compound_id[[:space:]]*,[[:space:]]*date[[:space:]]*[)]",
+      "", definition, ignore.case = TRUE
+    )
+    if (identical(definition, migrated)) {
+      stop("Could not remove the legacy compound/date constraint from annotation_history.")
+    }
+    
+    replacement <- paste0(schema, ".annotation_history_migration")
+    DBI::dbExecute(con, paste("CREATE TABLE", replacement, substring(migrated, regexpr("(", migrated, fixed = TRUE))))
+    sequence <- paste0(schema, ".sqlite_sequence")
+    old_seq <- DBI::dbGetQuery(con, paste(
+      "SELECT seq FROM", sequence, "WHERE name = 'annotation_history'"
+    ))$seq
+    DBI::dbExecute(con, paste("INSERT INTO", replacement, "SELECT * FROM", history))
+    DBI::dbExecute(con, paste("DROP TABLE", history))
+    DBI::dbExecute(con, paste("ALTER TABLE", replacement, "RENAME TO annotation_history"))
+    if (length(old_seq)) {
+      DBI::dbExecute(con, paste(
+        "INSERT INTO", sequence, "(name, seq)",
+        "SELECT 'annotation_history', ? WHERE NOT EXISTS",
+        "(SELECT 1 FROM", sequence, "WHERE name = 'annotation_history')"
+      ), params = list(old_seq))
+      DBI::dbExecute(con, paste(
+        "UPDATE", sequence, "SET seq = max(seq, ?) WHERE name = 'annotation_history'"
+      ), params = list(old_seq))
+    }
+    for (i in which(objects$type %in% c("index", "trigger"))) {
+      sql <- sub(
+        '^(CREATE[[:space:]]+(?:UNIQUE[[:space:]]+)?(?:INDEX|TRIGGER)[[:space:]]+)',
+        paste0("\\1", schema, "."), objects$sql[i], ignore.case = TRUE, perl = TRUE
+      )
+      DBI::dbExecute(con, sql)
+    }
+  }
   invisible(NULL)
 }
 

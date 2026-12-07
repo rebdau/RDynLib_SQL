@@ -20,10 +20,7 @@
 #' A provisional or curated source can name a missing recipient or append
 #' a label to a provisional recipient. Curated recipients are preserved.
 #' Competing proposals and conflicting structural values are skipped and
-#' reported. For databases without `annotation_status`, blank names and
-#' missing-value placeholders are classified as missing, names starting
-#' with `!` as provisional, and other names as curated. A confirmed transfer
-#' saves these inferred statuses.
+#' reported. Add `annotation_status` to older databases before transferring.
 #'
 #' Transfer labels have the form
 #' `! <source name> ! <machine> <mode> ! <experiment accession>`.
@@ -32,16 +29,16 @@
 #' recipients, only blank structural fields are filled.
 #'
 #' Confirmed transfers are recorded in `annotation_history.annotation_events`
-#' with source provenance and supporting alignment fields. Each event is a
-#' JSON line. Repeated runs skip transfers that would make no change.
+#' as one JSON record per row, with source provenance and supporting alignment
+#' fields. A different source can add evidence for an existing name without changing it.
+#' Repeating the same source, recipient, and annotation label adds no event.
 #'
 #' @return A list with `counts` for evaluated status combinations,
 #'   `transfers` for eligible proposals, `conflicts` for curated
 #'   disagreements, `ambiguous` for blocked proposals, and `applied`
-#'   for the number of transfers written.
-#'   
+#'   for the number of history events written.
+#' @md
 #' @author Ahlam Mentag
-#' 
 #' @export
 transfer_annotation_SQL <- function(sqlite_dir, assoc_path) {
   alignment <- .transfer_alignment(sqlite_dir, assoc_path)
