@@ -106,24 +106,26 @@ net.addit_SQL <- function(sql_path,
     min = min
   )
   
-  if (is.null(nr_col)) {
-    table_name <- if (nettype == "CSPP") "cspp" else "gnps"
-    table_info <- DBI::dbGetQuery(
-      con,
-      paste0("PRAGMA table_info(", table_name, ")")
-    )
-    nr_col <- nrow(table_info)
-  }
-  
   read_edges <- if (nettype == "CSPP") allCSPP_SQL else allGNPS_SQL
-  edges.net <- as.data.frame(read_edges(
+  
+  edge_args <- list(
     sql_path = sql_path,
     exp.id = exp.id,
-    nr_col = nr_col,
     thr1 = thr1,
     thr2 = thr2,
     thr3 = thr3
-  ))
+  )
+  
+  if ("nr_col" %in% names(formals(read_edges))) {
+    if (is.null(nr_col)) {
+      table_name <- if (nettype == "CSPP") "cspp" else "gnps"
+      nr_col <- length(DBI::dbListFields(con, table_name))
+    }
+    
+    edge_args$nr_col <- nr_col
+  }
+  
+  edges.net <- as.data.frame(do.call(read_edges, edge_args))
   
   n <- nrow(edges.net)
   

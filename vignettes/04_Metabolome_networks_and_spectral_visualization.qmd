@@ -794,7 +794,7 @@ this compound has been detected in the cspp network of the 101280 compound:
 #| fig-width: 20
 #| fig-height: 15
 Overall.net_SQL(sql_path = flax_ftneg, exp.id = 266, dbkey = 101141, min = 0,
-                nr_of_seq = 3, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
+                nr_of_seq = 1, thr1 = 0.1, thr2 = 0.2, thr3 = 0.3)
 ```
 
 Now we show the ion trap based analysis of 101141 compound:
@@ -914,12 +914,12 @@ Overall.net_SQL(sql_path = flax_qtofneg, exp.id = 52, dbkey = 45889, min = 0,
 
 Finaly, we enter the characterization of the compounds found to the database:
 ```{r}
-EnterName_SQL(ft_path, CoMPID = 101143)
+EnterName_SQL(flax_ftneg, CoMPID = 101143)
 ```
 
 
 ```{r}
-#EnterName_SQL(ft_path, CoMPID = 100988)
+#EnterName_SQL(flax_ftneg, CoMPID = 100988)
 ```
 
 
