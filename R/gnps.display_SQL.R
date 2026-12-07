@@ -3,14 +3,14 @@
 #' @description
 #'
 #' Extracts and formats GNPS-based similarity information from the
-#' `gnps_add` table in an SQLite database for a given `compound_id`.
+#' `gnps` table in an SQLite database for a given `compound_id`.
 #' Encoded similarity values stored in the table columns are parsed
 #' and returned as a structured data frame.
 #' 
 #' @param sql_path `Character(1)` string giving the path to the SQLite database.
 #' 
 #' @param dbkey 'numeric(1)' the compound_id used to select the corresponding 
-#' row in the `compound_add` table.
+#' row in the `gnps` table.
 #' 
 #' @param nr_col 'numeric(1)' maximum number of columns to scan in the table.
 #' Default is 6.
@@ -33,16 +33,16 @@ gnps.display_SQL <- function(sql_path, dbkey, nr_col2 = 6) {
   con <- dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(dbDisconnect(con), add = TRUE)
   
-  gnps_add <- dbGetQuery(con, "SELECT * FROM gnps_add")
+  gnps <- dbGetQuery(con, "SELECT * FROM gnps")
   
   # Filter by compound_id
-  row_idx <- which(gnps_add$compound_id == dbkey)
+  row_idx <- which(gnps$compound_id == dbkey)
   if (length(row_idx) == 0) {
     warning("No matching compound_id found")
     return(data.frame())
   }
   
-  row_data <- gnps_add[row_idx[1], ]  # take the first match if multiple
+  row_data <- gnps[row_idx[1], ]  # take the first match if multiple
   
   gnps.res <- data.frame(
     massdiff = numeric(),

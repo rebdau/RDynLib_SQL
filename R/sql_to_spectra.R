@@ -68,24 +68,24 @@ sql_to_spectra <- function(sql_path) {
   
   
   ## Add DynLib-specific joins
-  if ("compound_add" %in% tables) {
+  if ("cspp" %in% tables) {
     
     cdb <- CompoundDb::addJoinDefinition(
       cdb,
       table_a = "ms_compound",
-      table_b = "compound_add",
+      table_b = "cspp",
       column_a = "compound_id",
       column_b = "compound_id"
     )
   }
   
   
-  if ("gnps_add" %in% tables) {
+  if ("gnps" %in% tables) {
     
     cdb <- CompoundDb::addJoinDefinition(
       cdb,
       table_a = "ms_compound",
-      table_b = "gnps_add",
+      table_b = "gnps",
       column_a = "compound_id",
       column_b = "compound_id"
     )

@@ -1,11 +1,10 @@
 #' @title Identify conversion-specific precursor–product pairs and compute CSPP
 #'        similarity scores
 #'
-#' @description
-#' conv.CSPP_SQL() identifies candidate precursor–product compound pairs for a
-#' given conversion type based on mass differences and retention time constraints,
-#' and computes CSPP similarity scores by comparing their MS/MS spectra stored
-#' in a SQLite database.
+#' @description score_CSPP_conversion() identifies and scores candidate
+#' substrate–product compound pairs for a given conversion type based on mass
+#' differences and retention time constraints, and computes CSPP similarity
+#' scores by comparing their MS/MS spectra stored in a SQLite database.
 #'
 #' @details
 #' For each compound in the input data frame, a theoretical product mass is

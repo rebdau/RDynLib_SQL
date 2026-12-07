@@ -3,14 +3,14 @@
 #' @description
 #' allGNPS_SQL() connects to a SQLite database, retrieves GNPS-based 
 #' relationships between compounds for a given experiment (exp.id), parses 
-#' pairwise similarity information from the gnps_add table, filters the results 
+#' pairwise similarity information from the gnps table, filters the results 
 #' using defined thresholds (thr1, thr2, thr3).
 #' 
 #' @param sql_path 'character(1)' path to the sqlite database.
 #' 
 #' @param exp.id 'number(1)' experiment to use for network generation.
 #' 
-#' @param nr_col number of columns in the gnps_add table.
+#' @param nr_col number of columns in the gnps table.
 #' 
 #' @param thr1 Numeric. Minimum number of matched fragment ions.
 #'
@@ -54,7 +54,7 @@ allGNPS_SQL <- function(sql_path,
     product_neutral_loss_coverage = numeric()
   )
   
-  if (!DBI::dbExistsTable(con, "gnps_add")) {
+  if (!DBI::dbExistsTable(con, "gnps")) {
     return(empty)
   }
   
@@ -64,25 +64,25 @@ allGNPS_SQL <- function(sql_path,
     params = list(exp.id)
   )
   
-  gnps_add <- DBI::dbReadTable(con, "gnps_add")
-  gnps_add <- gnps_add[
-    gnps_add$compound_id %in% compounds$compound_id, , drop = FALSE
+  gnps <- DBI::dbReadTable(con, "gnps")
+  gnps <- gnps[
+    gnps$compound_id %in% compounds$compound_id, , drop = FALSE
   ]
   
   if (is.null(nr_col)) {
-    nr_col <- ncol(gnps_add)
+    nr_col <- ncol(gnps)
   }
   
   slot_names <- intersect(
     paste0("GNPS_", seq_len(5L)),
-    head(names(gnps_add), nr_col)
+    head(names(gnps), nr_col)
   )
   
   rows <- list()
   
-  for (i in seq_len(nrow(gnps_add))) {
+  for (i in seq_len(nrow(gnps))) {
     for (slot in slot_names) {
-      cell <- gnps_add[[slot]][i]
+      cell <- gnps[[slot]][i]
       if (is.na(cell) || !nzchar(cell)) {
         next
       }
@@ -120,7 +120,7 @@ allGNPS_SQL <- function(sql_path,
       }
       
       rows[[length(rows) + 1L]] <- data.frame(
-        compid.sub = as.integer(gnps_add$compound_id[i]),
+        compid.sub = as.integer(gnps$compound_id[i]),
         compid.prod = product_id,
         mz_diff = as.numeric(parts[3L]),
         ions.prod = as.integer(fields[1L]),

@@ -12,7 +12,7 @@
 #'   Expected to include columns for compound IDs, ion counts, dot products,
 #'   and forward/reverse similarity metrics.
 #'   
-#' @param gnps_add Data frame representing the GNPS annotation table to be
+#' @param gnps Data frame representing the GNPS annotation table to be
 #'   updated. Must contain a \code{compound_id} column and sufficient columns
 #'   to store ranked GNPS annotations.
 #'   
@@ -24,7 +24,7 @@
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
 
-rank.GNPS_SQL <- function(gnps.df, gnps_add, inp.x) {
+rank.GNPS_SQL <- function(gnps.df, gnps, inp.x) {
   gnps.df$scor <- gnps.df$COMMON_IONS * gnps.df$DOT_IONS +
     gnps.df$COMMON_LOSS * gnps.df$DOT_LOSS
   
@@ -36,7 +36,7 @@ rank.GNPS_SQL <- function(gnps.df, gnps_add, inp.x) {
     hit <- gnps.df[k, , drop = FALSE]
     sub_id <- as.character(hit$COMPID.sub)
     prod_id <- as.character(hit$COMPID.prod)
-    row_idx <- match(sub_id, as.character(gnps_add$compound_id))
+    row_idx <- match(sub_id, as.character(gnps$compound_id))
     
     if (is.na(row_idx)) {
       next
@@ -62,10 +62,10 @@ rank.GNPS_SQL <- function(gnps.df, gnps_add, inp.x) {
       hit$REV_LOSS
     )
     
-    gnps_add[[paste0("GNPS_", k)]][row_idx] <- paste0(
+    gnps[[paste0("GNPS_", k)]][row_idx] <- paste0(
       "GNPS!!", paste(fields, collapse = "!"), "!!", mz_diff
     )
   }
   
-  gnps_add
+  gnps
 }

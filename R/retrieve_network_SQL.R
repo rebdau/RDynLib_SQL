@@ -14,7 +14,7 @@
 #' @param nettype Character string specifying the network type:
 #'   "CSPP" or "GNPS".
 #' 
-#' @param nr_col number of columns in the compound_add and gnps_add tables.
+#' @param nr_col number of columns in the cspp and gnps tables.
 #' 
 #' @param min 'numeric(1)' minimum intensity for the spectra.
 #' 
@@ -199,7 +199,7 @@ retrieve_network_SQL <- function(sql_path,
   }
   
   if (is.null(nr_col)) {
-    table_name <- if (nettype == "CSPP") "compound_add" else "gnps_add"
+    table_name <- if (nettype == "CSPP") "cspp" else "gnps"
     table_info <- DBI::dbGetQuery(
       con,
       paste0("PRAGMA table_info(", table_name, ")")

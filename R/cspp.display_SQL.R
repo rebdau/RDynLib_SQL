@@ -2,14 +2,14 @@
 #' 
 #' @description
 #' Extracts and formats compound similarity information from the
-#' `compound_add` table in an SQLite database for a given `compound_id`.
+#' `cspp` table in an SQLite database for a given `compound_id`.
 #' The function parses encoded similarity values stored in the table
 #' columns and returns them in a structured data frame.
 #' 
 #' @param sql_path `Character(1)` string giving the path to the SQLite database.
 #' 
 #' @param dbkey 'numeric(1)' the compound_id used to select the corresponding 
-#' row in the `compound_add` table.
+#' row in the `cspp` table.
 #' 
 #' @param nr_col 'numeric(1)' maximum number of columns to scan in the table.
 #'   Default is 35.
@@ -32,16 +32,16 @@ cspp.display_SQL <- function(sql_path, dbkey, nr_col = 35) {
   con <- dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(dbDisconnect(con), add = TRUE)
   
-  compound_add <- dbGetQuery(con, "SELECT * FROM compound_add")
+  cspp <- dbGetQuery(con, "SELECT * FROM cspp")
   
   # Filter by compound_id
-  row_idx <- which(compound_add$compound_id == dbkey)
+  row_idx <- which(cspp$compound_id == dbkey)
   if (length(row_idx) == 0) {
     warning("No matching compound_id found")
     return(data.frame())
   }
   # take the first match if multiple
-  row_data <- compound_add[row_idx[1], ]  
+  row_data <- cspp[row_idx[1], ]  
   
   cspp.res <- data.frame(
     conv.type = character(),
@@ -85,7 +85,7 @@ cspp.display_SQL <- function(sql_path, dbkey, nr_col = 35) {
       next
     }
     
-    cspp.res[j, "conv.type"] <- colnames(compound_add)[i]
+    cspp.res[j, "conv.type"] <- colnames(cspp)[i]
     cspp.res[j, "compid.prod"] <- compid.prod
     cspp.res[j, "ions.prod"] <- as.integer(subparts[1])
     cspp.res[j, "ave.common"] <- as.numeric(subparts[2])

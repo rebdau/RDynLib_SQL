@@ -127,30 +127,30 @@ calculate_GNPS_SQL <- function(sql_path, expid,
   gnps_slots <- paste0("GNPS_", seq_len(5L))
   
   DBI::dbWithTransaction(con, {
-    if (DBI::dbExistsTable(con, "gnps_add")) {
-      gnps_add <- DBI::dbReadTable(con, "gnps_add")
+    if (DBI::dbExistsTable(con, "gnps")) {
+      gnps <- DBI::dbReadTable(con, "gnps")
     } else {
-      gnps_add <- data.frame(compound_id = integer())
+      gnps <- data.frame(compound_id = integer())
     }
     
-    gnps_add$compound_id <- as.integer(gnps_add$compound_id)
+    gnps$compound_id <- as.integer(gnps$compound_id)
     
-    for (slot in setdiff(gnps_slots, names(gnps_add))) {
-      gnps_add[[slot]] <- rep(NA_character_, nrow(gnps_add))
+    for (slot in setdiff(gnps_slots, names(gnps))) {
+      gnps[[slot]] <- rep(NA_character_, nrow(gnps))
     }
     
-    missing_ids <- setdiff(inp.x$compound_id, gnps_add$compound_id)
+    missing_ids <- setdiff(inp.x$compound_id, gnps$compound_id)
     if (length(missing_ids) > 0L) {
-      new_rows <- gnps_add[
+      new_rows <- gnps[
         rep(NA_integer_, length(missing_ids)), , drop = FALSE
       ]
       new_rows$compound_id <- missing_ids
-      gnps_add <- rbind(gnps_add, new_rows)
+      gnps <- rbind(gnps, new_rows)
     }
     
     # Reset only this experiment's slots before recomputing the hits.
-    experiment_rows <- gnps_add$compound_id %in% inp.x$compound_id
-    gnps_add[experiment_rows, gnps_slots] <- NA_character_
+    experiment_rows <- gnps$compound_id %in% inp.x$compound_id
+    gnps[experiment_rows, gnps_slots] <- NA_character_
     
     for (i in seq_len(nrow(inp.x))) {
       sub_id <- inp.x$compound_id[i]
@@ -215,11 +215,11 @@ calculate_GNPS_SQL <- function(sql_path, expid,
       }
       
       if (length(gnps_list) > 0L) {
-        gnps_add <- rank.GNPS_SQL(do.call(rbind, gnps_list), gnps_add, inp.x)
+        gnps <- rank.GNPS_SQL(do.call(rbind, gnps_list), gnps, inp.x)
       }
     }
     
-    DBI::dbWriteTable(con, "gnps_add", gnps_add, overwrite = TRUE)
-    gnps_add
+    DBI::dbWriteTable(con, "gnps", gnps, overwrite = TRUE)
+    gnps
   })
 }

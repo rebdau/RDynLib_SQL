@@ -1,4 +1,4 @@
-# take care that compound_add.txt is present in the working directory
+# take care that cspp.txt is present in the working directory
 # ave.cnt is the average of common neutrals and common ions. If half of the
 # product ions are common and the other half yield neutral losses in common,
 # than the ave.cnt is 0.5! Noticeably, 0.5 would also be obtained if that half
@@ -20,7 +20,7 @@
 # complete record of all generated CSPPs, write the initial cspp.df file away to
 # a .txt file.
 # the conversion type allows to determine the column (indicated by conv.col) of
-# comp_app (and finally of compound_add.txt) to which the results need to be written. 
+# comp_app (and finally of cspp.txt) to which the results need to be written. 
 
 rank.cspp <- function(cspp.df, conv.col, comp_add) {
   

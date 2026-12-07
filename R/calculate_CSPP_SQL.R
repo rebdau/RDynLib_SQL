@@ -1,11 +1,10 @@
-#' @title Compute CSPP scores for one experiment and update the compound_add SQL
+#' @title Compute CSPP scores for one experiment and update the cspp SQL
 #'        table
 #'
-#' @description 
-#' cspp.tot_SQL() computes CSPP (Conversion-Specific Product Pair) scores for all
-#' compounds belonging to a given experiment and updates the corresponding rows
-#' in the \code{compound_add} table of a SQLite database.
-#'
+#' @description calculate_CSPP_SQL() computes Candidate Substrate–Product Pair
+#' (CSPP) scores for all compounds belonging to a given experiment and updates
+#' the corresponding rows in the \code{cspp} table of a SQLite database.
+#' 
 #' @details 
 #' For each compound in the experiment, theoretical conversion products are
 #' generated based on the conversion definitions provided in a CSPP configuration
@@ -14,7 +13,7 @@
 #' compute similarity scores.
 #'
 #' No rows representing the different compound IDs of the experiment need to be
-#' pre-created in the \code{compound_add} table. During execution, CSPP scores
+#' pre-created in the \code{cspp} table. During execution, CSPP scores
 #' are written to the columns specified in the CSPP configuration file. If no
 #' valid conversions are found for a given compound, the corresponding CSPP
 #' fields are left as \code{NA}.
@@ -33,7 +32,7 @@
 #'
 #' @param cspp `Character(1)` string giving the path to the CSPP configuration 
 #'   file. This file defines the conversion types, mass differences,
-#'   elution order, and the target columns in \code{compound_add}.
+#'   elution order, and the target columns in \code{cspp}.
 #'
 #' @param peakwidth `Numeric(1)` retention time window used to enforce elution 
 #'   order constraints between substrate and product compounds. If \code{NULL},
@@ -53,7 +52,7 @@
 #'   experiment ionization mode, assuming protonated or deprotonated
 #'   molecular ions.
 #'   
-#' @return Invisibly returns the updated \code{compound_add} data frame
+#' @return Invisibly returns the updated \code{cspp} data frame
 #'   corresponding to the processed experiment. The primary effect of the
 #'   function is the update of the SQL table.
 #'
@@ -61,7 +60,7 @@
 #' @import RSQLite
 #' @import data.table
 #' 
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #' 
 #' @export
 calculate_CSPP_SQL <- function(sql_path, expid,
@@ -203,8 +202,8 @@ calculate_CSPP_SQL <- function(sql_path, expid,
   }
   cspp_cols <- unique(conv$col_name)
   
-  if (!DBI::dbExistsTable(con, "compound_add")) {
-    log("Creating compound_add table.")
+  if (!DBI::dbExistsTable(con, "cspp")) {
+    log("Creating cspp table.")
     
     comp_add <- data.table::data.table(
       compound_id = unique(inp.x$compound_id),
@@ -216,13 +215,13 @@ calculate_CSPP_SQL <- function(sql_path, expid,
     }
   } else {
     comp_add <- data.table::as.data.table(
-      DBI::dbReadTable(con, "compound_add")
+      DBI::dbReadTable(con, "cspp")
     )
     comp_add[, compound_id := as.character(compound_id)]
     
     missing_ids <- setdiff(inp.x$compound_id, comp_add$compound_id)
     if (length(missing_ids) > 0L) {
-      log("Adding %d missing compound_ids to compound_add", length(missing_ids))
+      log("Adding %d missing compound_ids to cspp", length(missing_ids))
       comp_add <- data.table::rbindlist(
         list(comp_add, data.table::data.table(compound_id = missing_ids)),
         use.names = TRUE,
@@ -232,7 +231,7 @@ calculate_CSPP_SQL <- function(sql_path, expid,
     
     missing_cols <- setdiff(cspp_cols, names(comp_add))
     if (length(missing_cols) > 0L) {
-      log("Adding missing columns to compound_add: %s",
+      log("Adding missing columns to cspp: %s",
           paste(missing_cols, collapse = ", "))
       comp_add[, (missing_cols) := NA_character_]
     }
@@ -323,7 +322,7 @@ calculate_CSPP_SQL <- function(sql_path, expid,
   }
   
   DBI::dbWithTransaction(con, {
-    DBI::dbWriteTable(con, "compound_add", comp_add, overwrite = TRUE)
+    DBI::dbWriteTable(con, "cspp", comp_add, overwrite = TRUE)
   })
   
   log(
