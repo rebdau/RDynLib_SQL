@@ -199,6 +199,12 @@ We will use `similarity_RDynLib_match()` to perform a batch spectral similarity 
 Therefore, we need to convert the query and target SQL databases to `Spectra` objects:
 
 ```{r}
+
+target_DL_FTneg <- file.path(output_dir, "FTneg_maize_hdg_test.sqlite")
+merge_databases(
+    main_db = maize_ftneg, add_db = hdg_ftneg,
+    output_db = target_DL_FTneg, convert_add_rt = FALSE
+)
 sp_maize_hdg <- sql_to_spectra(target_DL_FTneg)
 sp_ftflax <- sql_to_spectra(flax_ftneg)
 ```

@@ -14,6 +14,10 @@
 #' Retention times (`rtime` and `retention_time`) from the additional
 #' database can optionally be converted from seconds to minutes.
 #'
+#' the merge also added the "annotation_status" column if it does not exist
+#' for both databases and define its value based on the name column of each
+#' compound.
+#' 
 #' @param main_db `Character(1)`. Path to the primary SQLite database.
 #'
 #' @param add_db `Character(1)`. Path to the SQLite database to add to
@@ -43,7 +47,17 @@ merge_databases <- function(
     convert_add_rt = FALSE
 ) {
   
-
+  
+  
+  input_paths <- normalizePath(c(main_db, add_db), mustWork = TRUE)
+  output_path <- normalizePath(output_db, mustWork = FALSE)
+  if (.Platform$OS.type == "windows") {
+    input_paths <- tolower(input_paths)
+    output_path <- tolower(output_path)
+  }
+  if (output_path %in% input_paths) {
+    stop("The output database must be separate from both inputs.")
+  }
   
   if (file.exists(output_db)) {
     
@@ -66,7 +80,7 @@ merge_databases <- function(
   }
   
   
-
+  
   
   con_main <- DBI::dbConnect(
     RSQLite::SQLite(),
@@ -93,7 +107,7 @@ merge_databases <- function(
   }, add = TRUE)
   
   
-
+  
   
   tables_main <- setdiff(
     DBI::dbListTables(con_main),
@@ -114,7 +128,7 @@ merge_databases <- function(
   )
   
   
-
+  
   
   find_table <- function(tables_vec, tbl_name) {
     
@@ -130,7 +144,7 @@ merge_databases <- function(
   }
   
   
-
+  
   
   safe_read <- function(
     con,
@@ -193,12 +207,6 @@ merge_databases <- function(
     info_add
   ) {
     
-    # expid is stored as TEXT in merged database
-    if (tolower(col) == "expid") {
-      return("TEXT")
-    }
-    
-    
     # Prefer type from MAIN database
     if (!is.null(info_main)) {
       
@@ -248,7 +256,63 @@ merge_databases <- function(
   }
   
   
-
+  
+  # Preserve assigned statuses and infer values for older compound tables.
+  initialize_annotation_status <- function(compounds) {
+    if (is.null(compounds)) return(NULL)
+    
+    if (!"annotation_status" %in% names(compounds)) {
+      compounds$annotation_status <- rep(NA_character_, nrow(compounds))
+    }
+    status <- as.character(compounds$annotation_status)
+    unset <- is.na(status) | trimws(status, whitespace = "[\\h\\v]") == ""
+    if (any(unset)) {
+      name <- compounds$name
+      if (is.null(name)) name <- rep(NA_character_, nrow(compounds))
+      name <- trimws(as.character(name[unset]), whitespace = "[\\h\\v]")
+      missing_name <- is.na(name) | toupper(name) %in% c("", "NULL", "NA", "N/A")
+      status[unset] <- ifelse(missing_name, "missing",
+                              ifelse(startsWith(name, "!"), "provisional", "curated"))
+    }
+    compounds$annotation_status <- status
+    compounds
+  }
+  
+  # PRAGMA reports one row per column in a foreign key.
+  foreign_keys <- function(con, table) {
+    if (is.null(table)) return(list())
+    quoted <- DBI::dbQuoteIdentifier(con, table)
+    info <- DBI::dbGetQuery(con, paste0("PRAGMA foreign_key_list(", quoted, ")"))
+    keys <- split(info[, setdiff(names(info), "id"), drop = FALSE], info$id)
+    lapply(keys, function(key) {
+      key <- key[order(key$seq), , drop = FALSE]
+      rownames(key) <- NULL
+      key
+    })
+  }
+  
+  primary_key <- function(info) {
+    if (is.null(info)) return(character())
+    cols <- info[info$pk > 0L, , drop = FALSE]
+    cols$name[order(cols$pk)]
+  }
+  
+  quote_names <- function(columns) {
+    paste(DBI::dbQuoteIdentifier(con_out, columns), collapse = ", ")
+  }
+  
+  foreign_key_sql <- function(key) {
+    target <- quote_names(key$table[[1L]])
+    if (all(!is.na(key$to))) {
+      target <- paste0(target, " (", quote_names(key$to), ")")
+    }
+    paste0(
+      "FOREIGN KEY (", quote_names(key$from), ") REFERENCES ", target,
+      " ON UPDATE ", key$on_update[[1L]],
+      " ON DELETE ", key$on_delete[[1L]]
+    )
+  }
+  
   # Create output table using UNION of columns
   
   create_union_table <- function(
@@ -257,7 +321,8 @@ merge_databases <- function(
     tbl_main,
     tbl_add,
     info_main,
-    info_add
+    info_add,
+    keys
   ) {
     
     columns <- union(
@@ -287,6 +352,12 @@ merge_databases <- function(
       columns,
       function(col) {
         
+        if (tolower(tbl_name) == "ms_compound" && col == "annotation_status") {
+          return(paste(
+            col, "TEXT NOT NULL DEFAULT 'missing'",
+            "CHECK (annotation_status IN ('missing', 'provisional', 'curated'))"
+          ))
+        }
         type <- get_column_type(
           col,
           info_main,
@@ -298,12 +369,27 @@ merge_databases <- function(
             con_out,
             col
           ),
-          type
+          type,
+          if (any(vapply(list(info_main, info_add), function(info) {
+            any(info$name == col & info$pk > 0L & info$notnull == 1L)
+          }, logical(1)))) "NOT NULL" else ""
         )
       },
       character(1)
     )
     
+    
+    pk_main <- primary_key(info_main)
+    pk_add <- primary_key(info_add)
+    if (length(pk_main) && length(pk_add) &&
+        !identical(tolower(pk_main), tolower(pk_add))) {
+      stop("Incompatible primary keys in table ", tbl_name, ".")
+    }
+    pk <- if (length(pk_main)) pk_main else pk_add
+    if (length(pk)) {
+      definitions <- c(definitions, paste0("PRIMARY KEY (", quote_names(pk), ")"))
+    }
+    definitions <- c(definitions, unique(vapply(keys, foreign_key_sql, character(1))))
     
     sql <- paste0(
       "CREATE TABLE ",
@@ -424,13 +510,10 @@ merge_databases <- function(
     
     for (col in common) {
       
-      # IDs stored as character
+      # Compound IDs are stored as character
       if (
         tolower(col) %in%
-        c(
-          "expid",
-          "compound_id"
-        )
+        "compound_id"
       ) {
         
         main_df[[col]] <-
@@ -602,90 +685,63 @@ merge_databases <- function(
   )
   
   
-  #Shift IDs from ADD database
+  shifts <- c(
+    spectrum_id = spectrum_shift, peak_id = peak_shift,
+    compound_id = compound_shift, expid = experiment_shift
+  )
+  parent_tables <- c(
+    spectrum_id = "msms_spectrum", peak_id = "msms_spectrum_peak",
+    compound_id = "ms_compound", expid = "experiment"
+  )
   
-  shift_ids <- function(df) {
+  shift_ids <- function(df, keys) {
+    if (is.null(df)) return(NULL)
     
-    if (is.null(df)) {
-      return(NULL)
+    column_shifts <- shifts[intersect(names(shifts), names(df))]
+    fk_shifts <- numeric()
+    for (key in keys) {
+      target_table <- tolower(key$table[[1L]])
+      ref_cols <- key$to
+      if (all(is.na(ref_cols))) {
+        ref_cols <- primary_key(get_table_info(con_add, tables_add, target_table))
+        if (!length(ref_cols)) {
+          ref_cols <- primary_key(get_table_info(con_main, tables_main, target_table))
+        }
+      }
+      if (length(ref_cols) != nrow(key)) {
+        stop("Cannot resolve the referenced primary key of ", target_table, ".")
+      }
+      for (i in seq_len(nrow(key))) {
+        col <- key$from[[i]]
+        if (!col %in% names(df)) next
+        ref <- tolower(ref_cols[[i]])
+        delta <- 0L
+        if (ref %in% names(parent_tables) && parent_tables[[ref]] == target_table) {
+          delta <- shifts[[ref]]
+        }
+        if (col %in% names(fk_shifts) && fk_shifts[[col]] != delta) {
+          stop("Conflicting foreign-key shifts for ", col, ".")
+        }
+        fk_shifts[col] <- delta
+      }
     }
-    
-    
-    # spectrum_id
-    if ("spectrum_id" %in% names(df)) {
-      
-      x <- suppressWarnings(
-        as.integer(
-          df$spectrum_id
-        )
-      )
-      
-      df$spectrum_id <- ifelse(
-        is.na(x),
-        NA_integer_,
-        x + spectrum_shift
-      )
+    column_shifts[names(fk_shifts)] <- fk_shifts
+    for (col in names(column_shifts)) {
+      delta <- column_shifts[[col]]
+      if (delta == 0L) next
+      original <- df[[col]]
+      shifted <- suppressWarnings(as.integer(original) + delta)
+      if (any(is.na(shifted) & !is.na(original))) {
+        stop("Unable to shift IDs in column ", col, ".")
+      }
+      df[[col]] <- if (is.character(original)) as.character(shifted) else shifted
     }
-    
-    
-    # peak_id
-    if ("peak_id" %in% names(df)) {
-      
-      x <- suppressWarnings(
-        as.integer(
-          df$peak_id
-        )
-      )
-      
-      df$peak_id <- ifelse(
-        is.na(x),
-        NA_integer_,
-        x + peak_shift
-      )
-    }
-    
-    
-    # compound_id
-    if ("compound_id" %in% names(df)) {
-      
-      x <- suppressWarnings(
-        as.integer(
-          df$compound_id
-        )
-      )
-      
-      df$compound_id <- ifelse(
-        is.na(x),
-        NA_character_,
-        as.character(
-          x + compound_shift
-        )
-      )
-    }
-    
-    
-    # expid
-    if ("expid" %in% names(df)) {
-      
-      x <- suppressWarnings(
-        as.integer(
-          df$expid
-        )
-      )
-      
-      df$expid <- ifelse(
-        is.na(x),
-        NA_character_,
-        as.character(
-          x + experiment_shift
-        )
-      )
-    }
-    
-    
     df
   }
   
+  # Parents and children can arrive in any order. Validate before committing.
+  DBI::dbExecute(con_out, "PRAGMA foreign_keys = OFF")
+  DBI::dbBegin(con_out)
   
   # Process every table
   
@@ -747,13 +803,14 @@ merge_databases <- function(
     
     # Shift IDs from ADD database
     
-    tbl_add <- shift_ids(
-      tbl_add
-    )
+    keys_main <- foreign_keys(con_main, main_name)
+    keys_add <- foreign_keys(con_add, add_name)
+    keys <- c(keys_main, keys_add)
+    tbl_add <- shift_ids(tbl_add, keys)
     
     
     # Convert ADD retention time from seconds -> minutes
-
+    
     if (
       convert_add_rt &&
       !is.null(tbl_add)
@@ -776,7 +833,12 @@ merge_databases <- function(
           ) / 60
       }
     }
-
+    
+    
+    if (tolower(tbl_name) == "ms_compound") {
+      tbl_main <- initialize_annotation_status(tbl_main)
+      tbl_add <- initialize_annotation_status(tbl_add)
+    }
     
     fixed_cols <- harmonize_columns(
       tbl_main,
@@ -786,7 +848,7 @@ merge_databases <- function(
     tbl_main <- fixed_cols$main
     tbl_add  <- fixed_cols$add
     
-
+    
     
     fixed_types <- normalize_types(
       tbl_main,
@@ -796,7 +858,7 @@ merge_databases <- function(
     tbl_main <- fixed_types$main
     tbl_add  <- fixed_types$add
     
-
+    
     
     create_union_table(
       con_out,
@@ -804,9 +866,10 @@ merge_databases <- function(
       tbl_main,
       tbl_add,
       info_main,
-      info_add
+      info_add,
+      keys
     )
-
+    
     
     if (
       !is.null(tbl_main) &&
@@ -834,7 +897,7 @@ merge_databases <- function(
       )
     }
     
-
+    
     
     if (
       !is.null(tbl_main) &&
@@ -875,6 +938,42 @@ merge_databases <- function(
     }
   }
   
+  
+  # Explicit foreign keys may reference a UNIQUE key instead of a primary key.
+  # Recover those parent keys from the input schemas.
+  for (table in all_table_names) {
+    keys <- c(
+      foreign_keys(con_main, find_table(tables_main, table)),
+      foreign_keys(con_add, find_table(tables_add, table))
+    )
+    for (key in keys) {
+      if (anyNA(key$to)) next
+      parent <- key$table[[1L]]
+      pk <- primary_key(get_table_info(con_out, DBI::dbListTables(con_out), parent))
+      if (length(pk) == length(key$to) &&
+          setequal(tolower(pk), tolower(key$to))) next
+      index_name <- paste0("merge_fk_", parent, "_", paste(
+        vapply(tolower(key$to), function(col) {
+          paste(as.integer(charToRaw(enc2utf8(col))), collapse = "-")
+        }, character(1)), collapse = "_"
+      ))
+      DBI::dbExecute(con_out, paste0(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ", quote_names(index_name),
+        " ON ", quote_names(parent), " (", quote_names(key$to), ")"
+      ))
+    }
+  }
+  
+  violations <- DBI::dbGetQuery(con_out, "PRAGMA foreign_key_check")
+  if (nrow(violations)) {
+    stop(
+      "Merged data violate a foreign key in ", violations$table[[1L]],
+      " referencing ", violations$parent[[1L]], " (",
+      nrow(violations), " violation(s))."
+    )
+  }
+  DBI::dbCommit(con_out)
+  DBI::dbExecute(con_out, "PRAGMA foreign_keys = ON")
   
   cat(
     "\n========================================\n",
