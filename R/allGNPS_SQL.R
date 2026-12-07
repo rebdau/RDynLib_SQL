@@ -10,8 +10,6 @@
 #' 
 #' @param exp.id 'number(1)' experiment to use for network generation.
 #' 
-#' @param nr_col number of columns in the gnps table.
-#' 
 #' @param thr1 Numeric. Minimum number of matched fragment ions.
 #'
 #' @param thr2 Numeric between 0 and 1. Minimum mean fragment
@@ -31,7 +29,6 @@
 #' @export
 allGNPS_SQL <- function(sql_path,
                         exp.id,
-                        nr_col = NULL,
                         thr1 = 0,
                         thr2 = 0,
                         thr3 = 0) {
@@ -69,13 +66,9 @@ allGNPS_SQL <- function(sql_path,
     gnps$compound_id %in% compounds$compound_id, , drop = FALSE
   ]
   
-  if (is.null(nr_col)) {
-    nr_col <- ncol(gnps)
-  }
-  
   slot_names <- intersect(
     paste0("GNPS_", seq_len(5L)),
-    head(names(gnps), nr_col)
+    names(gnps)
   )
   
   rows <- list()

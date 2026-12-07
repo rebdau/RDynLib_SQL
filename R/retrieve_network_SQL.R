@@ -14,8 +14,6 @@
 #' @param nettype Character string specifying the network type:
 #'   "CSPP" or "GNPS".
 #' 
-#' @param nr_col number of columns in the cspp and gnps tables.
-#' 
 #' @param min 'numeric(1)' minimum intensity for the spectra.
 #' 
 #' @param thr1 Numeric. Minimum number of matched fragment ions.
@@ -95,7 +93,6 @@
 retrieve_network_SQL <- function(sql_path,
                           exp.id,
                           nettype,
-                          nr_col = NULL,
                           min = 0,
                           thr1 = 3,
                           thr2 = 0.1,
@@ -198,20 +195,12 @@ retrieve_network_SQL <- function(sql_path,
     }
   }
   
-  if (is.null(nr_col)) {
-    table_name <- if (nettype == "CSPP") "cspp" else "gnps"
-    table_info <- DBI::dbGetQuery(
-      con,
-      paste0("PRAGMA table_info(", table_name, ")")
-    )
-    nr_col <- nrow(table_info)
-  }
+  
   
   read_edges <- if (nettype == "CSPP") allCSPP_SQL else allGNPS_SQL
   edges.net <- as.data.frame(read_edges(
     sql_path = sql_path,
     exp.id = exp.id,
-    nr_col = nr_col,
     thr1 = thr1,
     thr2 = thr2,
     thr3 = thr3
