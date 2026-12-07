@@ -22,8 +22,11 @@
 #'   to consider all compounds.
 #' @param overwrite If \code{FALSE} (default), only compounds with missing
 #'   annotations are eligible. If \code{TRUE}, existing names can be replaced.
+#'   
 #' @return Invisibly returns the number of compounds whose names were updated.
+#' 
 #' @author Ahlam Mentag, Rebecca Dauwe
+#' 
 #' @export
 adding_Names_SQL <- function(
     con_merged,

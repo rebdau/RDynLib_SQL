@@ -57,7 +57,7 @@ We first specify the paths to the downloaded databases.
 #| warning: false
 
 # Directory containing the downloaded databases
-destdir <- here::here("data")
+destdir <- here::here("data/zenodo")
 
 # Flax databases
 flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
@@ -217,7 +217,7 @@ Relationships corresponding to other conversion types are preserved.
 #| message: false
 #| results: "hide"
 #| warning: false
-
+charge_file <- here("data", "ftms_all_compounds_RD.xlsx")
 calculate_CSPP_SQL(
   flax_ftneg,
   expid = 266,

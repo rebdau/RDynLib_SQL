@@ -58,21 +58,23 @@
 #' 
 #' @export
 calculate_GNPS_SQL <- function(sql_path, expid,
-                          peakwidth = 0.2,
-                          mzerr = 0.015,
-                          min = 5,
-                          adduct = NULL,
-                          thr1 = 3,
-                          thr2 = 0.1,
-                          thr3 = 0.4,
-                          spectrum_type = NULL,
-                          IntThres = 5) {
+                               peakwidth = 0.2,
+                               mzerr = 0.015,
+                               min = 5,
+                               adduct = NULL,
+                               thr1 = 3,
+                               thr2 = 0.1,
+                               thr3 = 0.4,
+                               spectrum_type = NULL,
+                               IntThres = 5) {
   con <- DBI::dbConnect(RSQLite::SQLite(), sql_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
   
   inp.x <- DBI::dbGetQuery(
     con,
-    "SELECT compound_id, mass_measured, retention_time
+    "SELECT CAST(compound_id AS TEXT) AS compound_id,
+            mass_measured, retention_time
      FROM ms_compound
      WHERE expid = ?",
     params = list(expid)
@@ -82,16 +84,17 @@ calculate_GNPS_SQL <- function(sql_path, expid,
     stop("No compounds found for expid = ", expid)
   }
   
-  inp.x$compound_id <- as.integer(inp.x$compound_id)
   inp.x$mass_measured <- as.numeric(inp.x$mass_measured)
   inp.x$retention_time <- as.numeric(inp.x$retention_time)
   inp.x <- inp.x[order(inp.x$retention_time), , drop = FALSE]
   
   spectrum_sql <- "
-    SELECT s.spectrum_id, s.compound_id, s.precursor_mz, p.mz, p.intensity
-    FROM msms_spectrum s
-    INNER JOIN ms_compound c ON c.compound_id = s.compound_id
-    INNER JOIN msms_spectrum_peak p ON p.spectrum_id = s.spectrum_id
+    SELECT s.spectrum_id,
+           CAST(c.compound_id AS TEXT) AS compound_id,
+           s.precursor_mz, p.mz, p.intensity
+    FROM msms_spectrum AS s
+    INNER JOIN ms_compound AS c ON c.compound_id = s.compound_id
+    INNER JOIN msms_spectrum_peak AS p ON p.spectrum_id = s.spectrum_id
     WHERE s.ms_level = 2 AND c.expid = ? AND p.intensity >= ?
   "
   spectrum_params <- list(expid, IntThres)
@@ -112,7 +115,6 @@ calculate_GNPS_SQL <- function(sql_path, expid,
     return(NULL)
   }
   
-  ms2_df$compound_id <- as.integer(ms2_df$compound_id)
   ms2_df$mz <- as.numeric(ms2_df$mz)
   ms2_df$intensity <- as.numeric(ms2_df$intensity)
   ms2_df$precursor_mz <- as.numeric(ms2_df$precursor_mz)
@@ -126,14 +128,56 @@ calculate_GNPS_SQL <- function(sql_path, expid,
   ms2_split <- split(ms2_df, ms2_df$compound_id)
   gnps_slots <- paste0("GNPS_", seq_len(5L))
   
-  DBI::dbWithTransaction(con, {
-    if (DBI::dbExistsTable(con, "gnps")) {
-      gnps <- DBI::dbReadTable(con, "gnps")
-    } else {
-      gnps <- data.frame(compound_id = integer())
-    }
+  quote_id <- function(x) as.character(DBI::dbQuoteIdentifier(con, x))
+  
+  create_gnps_table <- function(table, columns) {
+    value_columns <- setdiff(columns, "compound_id")
+    definitions <- c(
+      '"compound_id" TEXT NOT NULL PRIMARY KEY',
+      paste(quote_id(value_columns), "TEXT"),
+      paste(
+        'FOREIGN KEY ("compound_id")',
+        'REFERENCES "ms_compound" ("compound_id")',
+        "ON DELETE CASCADE ON UPDATE CASCADE"
+      )
+    )
     
-    gnps$compound_id <- as.integer(gnps$compound_id)
+    DBI::dbExecute(con, paste0(
+      "CREATE TABLE ", quote_id(table),
+      " (", paste(definitions, collapse = ", "), ")"
+    ))
+  }
+  
+  DBI::dbWithTransaction(con, {
+    table_exists <- DBI::dbExistsTable(con, "gnps")
+    migrate <- FALSE
+    
+    if (table_exists) {
+      info <- DBI::dbGetQuery(con, "PRAGMA table_info(gnps)")
+      fk <- DBI::dbGetQuery(con, "PRAGMA foreign_key_list(gnps)")
+      
+      has_pk <- identical(info$name[info$pk > 0L], "compound_id")
+      has_fk <- any(
+        fk[["from"]] == "compound_id" &
+          fk[["table"]] == "ms_compound" &
+          fk[["to"]] == "compound_id" &
+          fk[["on_delete"]] == "CASCADE" &
+          fk[["on_update"]] == "CASCADE",
+        na.rm = TRUE
+      )
+      migrate <- !has_pk || !has_fk
+      
+      gnps <- DBI::dbGetQuery(con, "
+        SELECT CAST(m.compound_id AS TEXT) AS parent_compound_id, g.*
+        FROM gnps AS g
+        INNER JOIN ms_compound AS m
+          ON m.compound_id = g.compound_id
+      ")
+      gnps$compound_id <- gnps$parent_compound_id
+      gnps$parent_compound_id <- NULL
+    } else {
+      gnps <- data.frame(compound_id = character())
+    }
     
     for (slot in setdiff(gnps_slots, names(gnps))) {
       gnps[[slot]] <- rep(NA_character_, nrow(gnps))
@@ -148,7 +192,7 @@ calculate_GNPS_SQL <- function(sql_path, expid,
       gnps <- rbind(gnps, new_rows)
     }
     
-    # Reset only this experiment's slots before recomputing the hits.
+    # Reset only the selected experiment before recomputing its hits.
     experiment_rows <- gnps$compound_id %in% inp.x$compound_id
     gnps[experiment_rows, gnps_slots] <- NA_character_
     
@@ -158,7 +202,7 @@ calculate_GNPS_SQL <- function(sql_path, expid,
       sub_rt <- inp.x$retention_time[i] + peakwidth
       
       if (!is.finite(sub_mz) || !is.finite(sub_rt) ||
-          is.null(ms2_split[[as.character(sub_id)]])) {
+          is.null(ms2_split[[sub_id]])) {
         next
       }
       
@@ -175,19 +219,16 @@ calculate_GNPS_SQL <- function(sql_path, expid,
         prod_mz <- inp.x$mass_measured[j]
         
         isotope_ok <- prod_mz < sub_lowmz || prod_mz > sub_highmz
-        
         adduct_ok <- TRUE
         
         if (!is.null(adduct)) {
           forb_lowmz <- sub_mz + adduct - mzerr
           forb_highmz <- sub_mz + adduct + 1.0034 + mzerr
-          
           adduct_ok <- prod_mz < forb_lowmz || prod_mz > forb_highmz
         }
         
-
         if (!isotope_ok || !adduct_ok ||
-            is.null(ms2_split[[as.character(prod_id)]])) {
+            is.null(ms2_split[[prod_id]])) {
           next
         }
         
@@ -219,7 +260,57 @@ calculate_GNPS_SQL <- function(sql_path, expid,
       }
     }
     
-    DBI::dbWriteTable(con, "gnps", gnps, overwrite = TRUE)
+    if (!table_exists) {
+      create_gnps_table("gnps", names(gnps))
+      DBI::dbAppendTable(con, "gnps", gnps)
+    } else if (migrate) {
+      DBI::dbExecute(con, "
+        CREATE TABLE gnps_unmatched_legacy AS
+        SELECT g.*
+        FROM gnps AS g
+        WHERE NOT EXISTS (
+          SELECT 1
+          FROM ms_compound AS m
+          WHERE m.compound_id = g.compound_id
+        )
+      ")
+      
+      create_gnps_table("gnps_migration", names(gnps))
+      DBI::dbAppendTable(con, "gnps_migration", gnps)
+      DBI::dbExecute(con, 'DROP TABLE "gnps"')
+      DBI::dbExecute(
+        con, 'ALTER TABLE "gnps_migration" RENAME TO "gnps"'
+      )
+    } else {
+      for (slot in setdiff(gnps_slots, info$name)) {
+        DBI::dbExecute(con, paste(
+          'ALTER TABLE "gnps" ADD COLUMN', quote_id(slot), "TEXT"
+        ))
+      }
+      
+      columns <- c("compound_id", gnps_slots)
+      updates <- paste0(
+        quote_id(gnps_slots), " = excluded.", quote_id(gnps_slots)
+      )
+      upsert_sql <- paste0(
+        'INSERT INTO "gnps" (',
+        paste(quote_id(columns), collapse = ", "),
+        ") VALUES (", paste(rep("?", length(columns)), collapse = ", "),
+        ') ON CONFLICT ("compound_id") DO UPDATE SET ',
+        paste(updates, collapse = ", ")
+      )
+      
+      rows_to_write <- gnps[
+        gnps$compound_id %in% inp.x$compound_id, columns, drop = FALSE
+      ]
+      
+      if (nrow(rows_to_write) > 0L) {
+        DBI::dbExecute(
+          con, upsert_sql, params = unname(as.list(rows_to_write))
+        )
+      }
+    }
+    
     gnps
   })
 }
