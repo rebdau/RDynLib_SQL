@@ -717,7 +717,7 @@ dev.off()
 ```
 
 
-### Comparison of CSPP and GNPS-like networks
+#### Comparison of CSPP and GNPS-like networks
 
 As another example of side-by-side visualization, we compare
 the CSPP and GNPS-like networks surrounding the same compound,
@@ -751,9 +751,7 @@ transformations. Conversely, the CSPP network reveals candidate biochemical
 relationships between compounds whose pseudo-MS2 spectra are not sufficiently
 similar to establish a GNPS-like connection.
 
-
-
-
+# Plot spectra
 
 
 
