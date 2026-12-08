@@ -1,81 +1,102 @@
-#' @title Aligning FTMS and QTOF experiments with the same/different polarities
+#' Align FTMS and QTOF experiments
 #'
-#' @description
-#'
-#' `Aligning_FT_QTOF_SQL()` aligns FTMS and QTOF experiments with the same
-#' or different polarities, by calling a set of defined functions, and adds the
-#' aligned compounds to a given text file.
+#' Aligns FTMS and QTOF LC-MS experiments acquired in the same or
+#' opposite ionization modes using precursor masses, retention times
+#' and MS2 fragment matching. Identified compound associations are
+#' stored using persistent compound and experiment accessions.
 #'
 #' @details
+#' The alignment procedure consists of five successive steps:
 #'
-#' the function reads the both sql databases FTMS and QTOF, and extracts
-#' their mode, create an output file to store the alignment results in a .txt
-#' file if it's already given by the user otherwise we create a new one.
-#' Then calls a set of defined functions :
+#' 1. Initial local alignment using [Aligning_General_SQL()], based
+#'    on precursor mass matching and local retention-time consistency.
+#' 2. Spectral filtering of candidate pairs using [matchFTSyn_SQL()]
+#'    and the `minPeaks` threshold.
+#' 3. Removal of retention-time outliers using `RemoveOutliers()`.
+#' 4. Robust piecewise retention-time regression using
+#'    `RegressionPie_LCalign_SQL()`.
+#' 5. Final compound association using [FillAssocFTnQTOFn_SQL()],
+#'    based on precursor mass, predicted retention time and MS2
+#'    fragment matching with the `minIon` threshold.
 #'
-#' - [Aligning_General_SQL()]: performs the local alignment, and adjust the mz
-#'   values if the alignment is between two different polarities.
+#' Fragment matching is based on the fraction of reference FTMS
+#' fragment ions also found in the target QTOF spectrum.
+#' Additional target fragment ions do not penalize the matching ratio.
 #'
-#' - `matchFTSyn_SQL()`: removes the matches found by the previous function
-#'   if they contain fewer than `minIon` matched peaks.
+#' When `fragment_resolution = "unit"`, fragment masses from both
+#' experiments are rounded to integers. This option should also be
+#' used when only one of the two experiments contains unit-resolution
+#' fragmentation spectra.
 #'
-#' - `RemoveOutliers()`: calculate the standard deviation in the rt difference
-#'   found between each matched feature and remove all rows outside a range.
+#' When `fragment_resolution = "high"`, fragment masses are compared
+#' without integer rounding.
 #'
-#' - `RegressionPie_LCalign()`: apply a regression model  to reduce the
-#'   influence of false matches and outliers.
+#' For opposite-polarity alignment, precursor masses are corrected
+#' by approximately 2.014553 Da. Fragment masses are corrected by
+#' 2 Da or 2.014553 Da for unit- or high-resolution matching,
+#' respectively. These corrections assume corresponding singly
+#' charged protonated and deprotonated ions.
 #'
-#' - `FillAssocFTnQTOFn_SQL()`: store the final aligned compounds to a .txt
-#'   file.
+#' Final candidate compounds satisfying the precursor mass,
+#' retention-time and spectral matching criteria are ranked by
+#' increasing retention-time error, decreasing spectral matching
+#' ratio and increasing precursor mass error.
 #'
-#' @param FT_path `character(1)` the path to the FTMS SQL database.
+#' Only the highest-ranked target candidate is retained for each
+#' reference compound during a given alignment run. Multiple
+#' reference compounds may be associated with the same target
+#' compound.
 #'
-#' @param QTOF_path `character(1)` the path to the QTOF SQL database.
+#' @param FT_path `character(1)` Path to the reference FTMS SQLite
+#'   database.
+#' @param QTOF_path `character(1)` Path to the target QTOF SQLite
+#'   database.
+#' @param FT_expnr Reference FTMS experiment identifier (`expid`).
+#' @param QTOF_expnr Target QTOF experiment identifier (`expid`).
+#' @param Assoc `NULL`, a data.frame containing existing compound
+#'   associations, or the path to a tab-delimited association file.
+#'   If `NULL` or if the specified file does not exist, an empty
+#'   association table is initialized.
+#' @param err `numeric(1)` Absolute precursor m/z matching tolerance
+#'   in Da. Default is 0.02.
+#' @param t.ini `integer(1)` Number of neighboring reference
+#'   compounds considered in each local alignment window.
+#'   Default is 5.
+#' @param lc.err `numeric(1)` Maximum absolute retention-time
+#'   deviation from the predicted target retention time.
+#'   Default is 1.
+#' @param rng `numeric(1)` Number of standard deviations used
+#'   to define the retention-time outlier cutoff.
+#'   Default is 2.
+#' @param minIon `numeric(1)` Minimum fraction of reference MS2
+#'   fragment ions matched in the target spectrum for final
+#'   compound association. Default is 0.01.
+#' @param minPeaks `numeric(1)` Minimum fraction of reference MS2
+#'   fragment ions matched in the target spectrum for retaining
+#'   candidate pairs before retention-time regression.
+#'   Default is 0.6.
+#' @param startpoint `numeric(1)` Minimum retention time considered
+#'   for the first knot in the piecewise regression.
+#'   Default is 1.
+#' @param save_assoc `logical(1)` Whether to write the updated
+#'   association table to disk. Saving requires `Assoc` to be
+#'   provided as a file path. Default is FALSE.
+#' @param spectrum_type_FT `character(1)` Spectrum type used for
+#'   FTMS MS2 matching. Required if the FTMS database contains a
+#'   `spectrum_type` column; otherwise ignored.
+#' @param spectrum_type_QTOF `character(1)` Spectrum type used for
+#'   QTOF MS2 matching. Required if the QTOF database contains a
+#'   `spectrum_type` column; otherwise ignored.
+#' @param fragment_resolution `character(1)` Fragment mass
+#'   resolution used for spectral matching: `"unit"` or `"high"`.
+#'   Default is `"unit"`.
+#' @param tol `numeric(1)` Absolute fragment m/z matching tolerance
+#'   in Da, applied after resolution-dependent preprocessing and
+#'   polarity correction. Default is 0.01.
 #'
-#' @param FT_expnr `numeric(1)` the FTMS reference experiment to align.
+#' @return A data.frame containing existing and newly identified
+#'   compound associations with the following columns:
 #'
-#' @param QTOF_expnr `numeric(1)` the QTOF experiment to align with the previous
-#'        FTMS experiment.
-#'
-#' @param Assoc `NULL`, a `data.frame` containing previously established
-#'        compound associations, or the path to a tab-delimited
-#'        association file. If `NULL` or if the specified file does
-#'        not exist, an empty association table is initialized.
-#'
-#' @param err `numeric(1)` is the m/z tolerance window used to decide which QTOF
-#'        peaks are potential isomeric matches for a given FT peak.
-#'
-#' @param t.ini `numeric(1)` used in the `Aligning_General_SQL()` to define the
-#'        number of neighboring peaks.
-#'
-#' @param lc.err `numeric(1)` the retention-time alignment tolerance.
-#'
-#' @param rng `numeric(1)` used in `RemoveOutliers()` refers to the number of
-#'        standard  deviations used to define the outlier cutoff.
-#'
-#' @param minIon `numeric(1)`  
-#'    The minimum matching ions between spectra of peak pairs, which are found
-#'    after applying the regression model, and which are the final matching 
-#'    written in the Assoc table. (default `0.01`).
-#'
-#' @param minPeaks Numeric. Minimum MS2 matching ratio required.
-#'
-#' @param startpoint `numeric(1)` used in `RegressionPie_LCalign()` refers to
-#'        the minimum retention time for the first knot in piecewise regression.
-#'
-#' @param save_assoc `logical(1)` If true we add the alignment result to the
-#'        Assoc text file.
-#'
-#' @param spectrum_type_FT `character(1)` Spectrum type to use for the FT-MS
-#'        spectra. If `NULL` and the database does not contain a `spectrum_type`
-#'        column, all spectra are used.
-#'
-#' @param spectrum_type_QTOF `character(1)` Spectrum type to use for the QTOF
-#'        spectra. If `NULL` and the database does not contain a `spectrum_type`
-#'        column, all spectra are used.
-#'
-#' @return A `data.frame` containing existing and newly identified compound
-#'   associations with the following columns:
 #' - `ref_compound_accession`: Reference compound accession.
 #' - `ref_experiment_accession`: Reference experiment accession.
 #' - `ref_instrument`: Reference instrument.
@@ -85,29 +106,24 @@
 #' - `target_instrument`: Target instrument.
 #' - `target_mode`: Target ionization mode.
 #'
-#' Associations are based on persistent accession numbers rather than
-#' database-specific identifiers or filenames. They remain valid after
-#' database merging or renaming, provided that accession numbers are
-#' preserved.
+#' Associations are based on persistent accession numbers rather
+#' than database-specific identifiers or filenames. They remain
+#' valid after database merging or renaming, provided that accession
+#' numbers are preserved.
 #'
-#' New associations are added only if the corresponding combination of
-#' reference and target compound and experiment accessions is not already
-#' present in the association table.
+#' New associations are added only if the corresponding combination
+#' of reference and target compound and experiment accessions is
+#' not already present. Existing associations are not replaced.
 #'
-#' @importFrom DBI dbGetQuery
+#' @seealso [Aligning_FTn_FTp_SQL()], [Aligning_Exp_SQL()],
+#'   [Aligning_General_SQL()], [matchFTSyn_SQL()],
+#'   [FillAssocFTnQTOFn_SQL()]
 #'
-#' @importFrom DBI dbConnect
-#'
-#' @importFrom DBI dbDisconnect
-#'
+#' @importFrom DBI dbGetQuery dbConnect dbDisconnect
 #' @importFrom RSQLite SQLite
-#'
-#' @importFrom utils read.table
-#'
 #' @importFrom utils write.table
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
-#'
 #' @export
 Aligning_FT_QTOF_SQL <- function(
     FT_path,
@@ -124,8 +140,12 @@ Aligning_FT_QTOF_SQL <- function(
     startpoint = 1,
     save_assoc = FALSE,
     spectrum_type_FT = NULL,
-    spectrum_type_QTOF = NULL
+    spectrum_type_QTOF = NULL,
+    fragment_resolution = c("unit", "high"),
+    tol = 0.01
 ) {
+  
+  fragment_resolution <- match.arg(fragment_resolution)
   
   # Check experiment IDs
   if (length(FT_expnr) != 1L || is.na(FT_expnr)) {
@@ -267,70 +287,14 @@ Aligning_FT_QTOF_SQL <- function(
   }
   
   
-  # Detect polarity
-  ft_mode <- DBI::dbGetQuery(
-    FT_con,
-    sprintf(
-      "SELECT mode
-       FROM experiment
-       WHERE expid = %d",
-      FT_expnr
-    )
-  )$mode
-  
-  
-  qtof_mode <- DBI::dbGetQuery(
-    QTOF_con,
-    sprintf(
-      "SELECT mode
-       FROM experiment
-       WHERE expid = %d",
-      QTOF_expnr
-    )
-  )$mode
-  
-  
-  if (!length(ft_mode)) {
-    stop(
-      "Experiment '",
-      FT_expnr,
-      "' not found in ",
-      FT_path
-    )
-  }
-  
-  if (!length(qtof_mode)) {
-    stop(
-      "Experiment '",
-      QTOF_expnr,
-      "' not found in ",
-      QTOF_path
-    )
-  }
-  
-  
-  ft_mode <- tolower(ft_mode[1])
-  qtof_mode <- tolower(qtof_mode[1])
-  
-  negative_values <- c(
-    "neg",
-    "negative",
-    "-",
-    "negativ"
+  # Detect experiment polarities
+  polarity_ft <- get_experiment_polarity(
+    FT_con, FT_expnr
   )
   
-  polarity_ft <- ifelse(
-    ft_mode %in% negative_values,
-    0,
-    1
+  polarity_qtof <- get_experiment_polarity(
+    QTOF_con, QTOF_expnr
   )
-  
-  polarity_qtof <- ifelse(
-    qtof_mode %in% negative_values,
-    0,
-    1
-  )
-  
   
   # Initial LC alignment
   LCal <- Aligning_General_SQL(
@@ -360,7 +324,9 @@ Aligning_FT_QTOF_SQL <- function(
     polarity_qtof = polarity_qtof,
     minPeaks = minPeaks,
     spectrum_type_FT = spectrum_type_FT,
-    spectrum_type_QTOF = spectrum_type_QTOF
+    spectrum_type_QTOF = spectrum_type_QTOF,
+    fragment_resolution = fragment_resolution,
+    tol = tol
   )
   
   
@@ -420,7 +386,9 @@ Aligning_FT_QTOF_SQL <- function(
     polarity_ft = polarity_ft,
     polarity_qtof = polarity_qtof,
     spectrum_type_FT = spectrum_type_FT,
-    spectrum_type_QTOF = spectrum_type_QTOF
+    spectrum_type_QTOF = spectrum_type_QTOF,
+    fragment_resolution = fragment_resolution,
+    tol = tol
   )
   
   

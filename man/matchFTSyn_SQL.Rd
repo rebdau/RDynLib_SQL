@@ -2,56 +2,102 @@
 % Please edit documentation in R/matchFTSyn_sql.R
 \name{matchFTSyn_SQL}
 \alias{matchFTSyn_SQL}
-\title{Match FT and QTOF MS2 spectra based on local alignments}
+\title{Filter locally aligned FTMS and QTOF compounds by MS2 matching}
 \usage{
 matchFTSyn_SQL(
   LCal,
   FT_con,
   QTOF_con,
+  FT_expnr,
+  QTOF_expnr,
   polarity_ft = 0,
   polarity_qtof = 0,
   minPeaks = 0.6,
-  aggregated_Ft = FALSE,
-  aggregated_QTOF = FALSE
+  spectrum_type_FT = NULL,
+  spectrum_type_QTOF = NULL,
+  fragment_resolution = c("unit", "high"),
+  tol = 0.01
 )
 }
 \arguments{
-\item{LCal}{\code{data.frame} A data.frame returned by \code{Aligning_General_SQL()} function.}
+\item{LCal}{Matrix or data.frame containing candidate compound
+pairs returned by \code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}.}
 
-\item{FT_con}{\code{character(1)} A DBI connection object
-to the FTMS SQLite database (the reference database).}
+\item{FT_con}{A DBI connection to the reference FTMS SQLite
+database.}
 
-\item{QTOF_con}{\code{character(1)} A DBI connection object to the QTOF
-SQLite database.}
+\item{QTOF_con}{A DBI connection to the target QTOF SQLite
+database.}
 
-\item{polarity_ft}{\code{numeric(1)} Integer (0 or 1), refers to the polarity
-of the ftms  experiment to align.}
+\item{FT_expnr}{Reference FTMS experiment identifier (\code{expid}).}
 
-\item{polarity_qtof}{\code{numeric(1)}Integer (0 or 1), refers to the polarity
-of the qtof experiment to align.}
+\item{QTOF_expnr}{Target QTOF experiment identifier (\code{expid}).}
 
-\item{minPeaks}{\code{Numeric(1)} Minimum MS2 matching ratio required.}
+\item{polarity_ft}{\code{integer(1)} Reference FTMS ionization
+mode: 0 for negative and 1 for positive.}
 
-\item{aggregated_Ft}{\code{logical(1)} Use aggregated FTMS spectra.}
+\item{polarity_qtof}{\code{integer(1)} Target QTOF ionization
+mode: 0 for negative and 1 for positive.}
 
-\item{aggregated_QTOF}{\code{logical(1)} Use aggregated QTOFMS spectra.}
+\item{minPeaks}{\code{numeric(1)} Minimum fraction of reference
+MS2 fragment ions matched in the target spectrum.
+Default is 0.6.}
+
+\item{spectrum_type_FT}{\code{character(1)} Spectrum type used for
+FTMS MS2 matching. Required if the FTMS database contains a
+\code{spectrum_type} column; otherwise ignored.}
+
+\item{spectrum_type_QTOF}{\code{character(1)} Spectrum type used for
+QTOF MS2 matching. Required if the QTOF database contains a
+\code{spectrum_type} column; otherwise ignored.}
+
+\item{fragment_resolution}{\code{character(1)} Fragment mass
+resolution used for spectral matching: \code{"unit"} or \code{"high"}.
+Default is \code{"unit"}.}
+
+\item{tol}{\code{numeric(1)} Absolute fragment m/z matching
+tolerance in Da. Default is 0.01.}
 }
 \value{
-A filtered version of \code{LCal}, keeping only MS2 supported matches.
+A filtered version of \code{LCal} containing unique candidate
+compound pairs satisfying the spectral matching criterion.
 }
 \description{
-\code{matchFTSyn_SQL()} filters locally aligned FTMS–QTOF candidate pairs in
-(\code{LCal}) by comparing MS2 peak lists stored in SQL databases.
+Filters candidate compound pairs obtained by initial local
+alignment according to their MS2 fragment matching ratio.
+Retained compound pairs can subsequently be used to establish
+a retention-time regression model.
 }
 \details{
-The function:
-\itemize{
-\item Loads FT and QTOF MS2 spectra from SQLite via DBI
-\item Applies polarity and spectrum-type filtering
-\item Computes MS2 peak overlap for each FT–QTOF candidate pair
-\item Removes pairs with less matched peaks based on a threshold
+MS2 fragment masses are retrieved from the selected reference
+and target experiments according to their ionization modes
+and spectrum types.
+
+Spectral matching is based on the fraction of reference FTMS
+fragment ions also found in the target QTOF spectrum.
+Additional target fragment ions do not penalize the matching
+ratio.
+
+When \code{fragment_resolution = "unit"}, fragment masses from both
+experiments are rounded to integers and duplicates are removed.
+This option should also be used for comparisons between unit-
+and high-resolution fragmentation spectra.
+
+When \code{fragment_resolution = "high"}, fragment masses are
+compared without integer rounding.
+
+For opposite-polarity comparisons, target fragment masses are
+corrected by 2 Da or 2.014553 Da for unit- or high-resolution
+matching, respectively. This correction assumes corresponding
+singly charged protonated and deprotonated fragment ions.
+
+Candidate pairs without available MS2 fragment masses or with
+a matching ratio below \code{minPeaks} are discarded.
 }
+\seealso{
+\code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}, \code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}},
+\code{\link[=FillAssocFTnQTOFn_SQL]{FillAssocFTnQTOFn_SQL()}}
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

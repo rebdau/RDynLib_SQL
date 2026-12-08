@@ -2,42 +2,79 @@
 % Please edit documentation in R/Aligning_General_SQL.R
 \name{Aligning_General_SQL}
 \alias{Aligning_General_SQL}
-\title{Local alignment between FTMS and QTOF datasets}
+\title{Perform initial local alignment between LC-MS experiments}
 \usage{
 Aligning_General_SQL(FT_con, QTOF_con, FT_expnr, QTOF_expnr, err, t.ini)
 }
 \arguments{
-\item{FT_con}{\code{character(1)} A DBI database connection object to the FTMS
-SQL database.}
+\item{FT_con}{A DBI connection to the reference SQLite database.}
 
-\item{QTOF_con}{\code{character(1)} A DBI database connection object to the QTOF
-SQL database.}
+\item{QTOF_con}{A DBI connection to the target SQLite database.}
 
-\item{FT_expnr}{\code{numeric(1)} Experiment number (expid) to load from the FTMS
-SQL database.}
+\item{FT_expnr}{Reference experiment identifier (\code{expid}).}
 
-\item{QTOF_expnr}{\code{numeric(1)} Experiment number to load from the QTOF SQL
-database.}
+\item{QTOF_expnr}{Target experiment identifier (\code{expid}).}
 
-\item{err}{\code{numeric(1)} is the m/z tolerance window used to decide which QTOF
-peaks are potential isomeric matches for a given FT peak.}
+\item{err}{\code{numeric(1)} Absolute precursor m/z matching
+tolerance in Da.}
 
-\item{t.ini}{\code{numeric(1)}The number of neighboring peaks}
+\item{t.ini}{\code{integer(1)} Number of neighboring reference
+compounds considered in each local alignment window.}
 }
 \value{
-A data.frame representing the locally aligned features
+A matrix containing locally aligned candidate compound
+pairs with the following seven columns, in order:
+\enumerate{
+\item Reference compound identifier.
+\item Reference retention time.
+\item Reference precursor m/z.
+\item Target retention time.
+\item Target precursor m/z.
+\item Retention-time difference (reference minus target).
+\item Target compound identifier.
+}
+
+A compound pair may occur multiple times if selected in
+successive local alignment windows.
 }
 \description{
-The \code{Aligning_General_SQL()} function performs local alignment between two
-LC-MS datasets stored in SQL databases (FTMS and QTOF).
-The function:
-\itemize{
-\item extracts compound data from the both SQL databases,
-\item performs local alignment using \code{LCalign()},
-\item adjusts \code{mass_measured} values when the two experiments have different
-polarities.
+Performs initial local retention-time alignment between two
+LC-MS experiments stored in the same or different SQLite
+databases. Experiments may have been acquired in the same
+or opposite ionization modes.
 }
+\details{
+Compounds associated with fragmentation spectra are retrieved
+from the selected reference and target experiments.
+Compounds with non-finite precursor masses or retention times
+are excluded.
+
+Reference compounds are ordered by retention time and filtered
+to retain only compounds having at least one potential target
+precursor mass match within the specified mass tolerance.
+
+Local alignment is performed using sliding windows of neighboring
+reference compounds. For each window, candidate compound pairs
+are selected by minimizing the variability of their
+retention-time differences.
+
+For experiments acquired in opposite ionization modes, target
+precursor masses are corrected by approximately 2.014553 Da
+before mass matching. The direction of the correction depends
+on the reference and target ionization modes.
+
+This correction assumes corresponding singly charged protonated
+and deprotonated ions. Original target precursor masses are
+restored in the returned alignment matrix.
+
+This function does not perform MS2 fragment matching or
+retention-time regression. These operations are performed
+in subsequent alignment steps.
+}
+\seealso{
+\code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}}, \code{\link[=Aligning_FTn_FTp_SQL]{Aligning_FTn_FTp_SQL()}},
+\code{\link[=Aligning_Exp_SQL]{Aligning_Exp_SQL()}}
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

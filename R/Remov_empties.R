@@ -1,69 +1,71 @@
-#' @title Remove unmatched compounds based on m/z
+#' Retain reference compounds with potential precursor mass matches
 #'
-#' @description
-#' Helper function that filters compounds from one experiment by retaining
-#' only entries for which a corresponding m/z value is found in a second
-#' experiment within a specified mass tolerance. Both datasets are first
-#' ordered by m/z to enable sequential matching. If fewer than 30 percent
-#' of the expected entries are retained, a warning message is printed.
+#' Filters reference compounds by retaining only those for which
+#' at least one target compound has a precursor m/z within the
+#' specified mass tolerance.
 #'
-#' @param err Numeric. Mass tolerance used to define the m/z matching window.
-#' @param syn.exp A matrix or data frame containing compounds from the
-#'   comparison experiment. The second column contains the m/z values used
-#'   for matching.
-#' @param ft.sh A matrix or data frame containing compounds to be filtered.
-#'   The second column contains the m/z values used for matching.
-#' @param reg Numeric. Reference number of entries used to evaluate whether
-#'   at least 30 percent of the entries are retained after filtering.
+#' @param err Numeric. Absolute precursor m/z tolerance in Da.
+#' @param syn.exp Data frame containing target compounds.
+#' @param ft.sh Data frame containing reference compounds.
+#' @param reg Numeric. Retained for compatibility with earlier
+#'   versions of the function; no longer used.
 #'
-#' @return The filtered `ft.sh` object containing only entries with a
-#'   corresponding m/z value in `syn.exp` within the specified mass
-#'   tolerance. The returned object is ordered by its first column.
+#' @return A filtered data frame of reference compounds,
+#'   ordered by retention time.
 #'
 #' @noRd
-Remov_empties <- function(err, syn.exp, ft.sh, reg) {
-	ft.sh<-ft.sh[order(ft.sh[,2]),] #order on m/z value
-	syn.o<-syn.exp[order(syn.exp[,2]),] #order on m/z value
-	i=1
-	j=1
-	repeat{
-	 lb=ft.sh[i,2]-err #lower threshold QTOF m/z value
-	 ub=ft.sh[i,2]+err #higher threshold QTOF m/z value
-	 while (j<=length(syn.o[,2])) {
-	  if (syn.o[j,2]>lb&syn.o[j,2]<ub){
-		#if a QTOF row is found of which the m/z is in the selected
-		#m/z window, don't do anything, just select the next FT m/z
-		#value. Yet, if the QTOF row is not the first row, lower the
-		#QTOF starting row so that the current QTOF-based m/z value
-		#will be refound if the next FT-based m/z value is an isomer
-		#of the current FT-based m/z value
-	   if (j>1) j=j-1
-	   i=i+1
-	   break
-	  }
-	  if (syn.o[j,2]>=ub){
-		#if QTOF row has higher m/z than FT selected m/z, remove
-		#FT selected m/z row, break searching the QTOF DynLib
-		#and go to the next FT m/z value (for which i remains 1)
-	   ft.sh<-data.frame(ft.sh[-i,], check.names = FALSE) 
-	   rownames(ft.sh)=1:(dim(ft.sh)[1])
-	   if (j>1) j=j-1
-	   break
-	  }
-		#if QTOF row m/z value is lower than the lower m/z threshold,
-		#go to next QTOF row
-	  j=j+1
-	 }
-	 if (i>dim(ft.sh)[1]) break
-	 if (j>dim(syn.o)[1]) {
-	  ft.sh<-ft.sh[1:i-1,]
-	  break
-	 }
-	}
-	if(dim(ft.sh)[1]<0.3*reg){
-	 print("Less than 30% of the entries are retained.")
-	}
-	ft.sh<-ft.sh[order(ft.sh[,1]),]
-	return(ft.sh)
+Remov_empties <- function(err, syn.exp, ft.sh, reg = NULL) {
+  
+  n_initial <- nrow(ft.sh)
+  
+  # Retrieve valid target precursor masses
+  target_mz <- syn.exp$mass_measured
+  target_mz <- target_mz[is.finite(target_mz)]
+  
+  # Identify reference compounds with at least one mass match
+  keep <- vapply(
+    ft.sh$mass_measured,
+    function(mz) {
+      
+      if (!is.finite(mz)) {
+        return(FALSE)
+      }
+      
+      any(
+        target_mz > mz - err &
+          target_mz < mz + err
+      )
+    },
+    logical(1)
+  )
+  
+  # Retain matching reference compounds
+  ft.sh <- ft.sh[keep, , drop = FALSE]
+  
+  # Order by retention time
+  ft.sh <- ft.sh[
+    order(ft.sh$retention_time),
+    ,
+    drop = FALSE
+  ]
+  
+  # Report retention statistics
+  n_retained <- nrow(ft.sh)
+  
+  percentage <- if (n_initial > 0L) {
+    100 * n_retained / n_initial
+  } else {
+    0
+  }
+  
+  message(
+    sprintf(
+      "Precursor mass filtering: %d/%d reference compounds retained (%.1f%%).",
+      n_retained,
+      n_initial,
+      percentage
+    )
+  )
+  
+  return(ft.sh)
 }
-

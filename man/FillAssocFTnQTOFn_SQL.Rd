@@ -2,7 +2,7 @@
 % Please edit documentation in R/FillAssocFTnQTOFn_SQL.R
 \name{FillAssocFTnQTOFn_SQL}
 \alias{FillAssocFTnQTOFn_SQL}
-\title{Associate FT and QTOF features using SQL and MS2 matching}
+\title{Identify final compound associations between FTMS and QTOF experiments}
 \usage{
 FillAssocFTnQTOFn_SQL(
   FT_con,
@@ -18,60 +18,66 @@ FillAssocFTnQTOFn_SQL(
   polarity_ft = 0,
   polarity_qtof = 0,
   spectrum_type_FT = NULL,
-  spectrum_type_QTOF = NULL
+  spectrum_type_QTOF = NULL,
+  fragment_resolution = c("unit", "high"),
+  tol = 0.01
 )
 }
 \arguments{
-\item{FT_con}{\code{DBIConnection}
-A DBI connection object to the FT SQLite database.}
+\item{FT_con}{A DBI connection to the reference FTMS SQLite
+database.}
 
-\item{QTOF_con}{\code{DBIConnection}
-A DBI connection object to the QTOF SQLite database.}
+\item{QTOF_con}{A DBI connection to the target QTOF SQLite
+database.}
 
-\item{Assoc}{\code{data.frame} A table storing previously detected associations.
-Will be filled with the new association if they are not already
-in the assoc table.}
+\item{Assoc}{A data.frame containing existing compound
+associations, NULL, or a path to a tab-delimited association
+file.}
 
-\item{FT_expnr}{\code{numeric(1)}
-The reference experiment number to load from the FTMS SQL database.}
+\item{FT_expnr}{Reference FTMS experiment identifier (\code{expid}).}
 
-\item{QTOF_expnr}{\code{numeric(1)}
-Experiment number to load from the QTOF SQL database.}
+\item{QTOF_expnr}{Target QTOF experiment identifier (\code{expid}).}
 
-\item{cutoff}{\code{numeric(1)}
-Minimum retention time to consider for FT compounds.}
+\item{cutoff}{\code{numeric(1)} Minimum reference retention time
+considered for final compound association.}
 
-\item{rg}{\code{numeric(6)}
-Regression coefficients for retention-time alignment.}
+\item{rg}{\code{numeric(6)} Parameters of the piecewise
+retention-time regression model.}
 
-\item{lc.err}{\code{numeric(1)}
-Allowed retention-time error window after regression transformation.}
+\item{lc.err}{\code{numeric(1)} Maximum absolute retention-time
+deviation from the predicted target retention time.}
 
-\item{err}{\code{numeric(1)}
-Error threshold for candidate match search (\code{Find_cand_matches_SQL}).}
+\item{err}{\code{numeric(1)} Absolute precursor m/z matching
+tolerance in Da.}
 
-\item{minIon}{\code{numeric(1)}
-The minimum matching ions between spectra of peak pairs, which are found
-after applying the regression model, and which are the final matching
-written in the Assoc table. (default \code{0.02}).}
+\item{minIon}{\code{numeric(1)} Minimum fraction of reference MS2
+fragment ions matched in the target spectrum.
+Default is 0.02.}
 
-\item{polarity_ft}{\code{integer(1)}
-Polarity filter for FTMS MS2 spectra (0 or 1).}
+\item{polarity_ft}{\code{integer(1)} Reference FTMS ionization
+mode: 0 for negative and 1 for positive.}
 
-\item{polarity_qtof}{\code{integer(1)}
-Polarity filter for QTOF MS2 spectra (0 or 1).}
+\item{polarity_qtof}{\code{integer(1)} Target QTOF ionization
+mode: 0 for negative and 1 for positive.}
 
-\item{spectrum_type_FT}{\code{character(1)} Spectrum type to use for the FT-MS
-spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
-column, all spectra are used.}
+\item{spectrum_type_FT}{\code{character(1)} Spectrum type used for
+FTMS MS2 matching. Required if the FTMS database contains a
+\code{spectrum_type} column; otherwise ignored.}
 
-\item{spectrum_type_QTOF}{\code{character(1)} Spectrum type to use for the QTOF
-spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
-column, all spectra are used.}
+\item{spectrum_type_QTOF}{\code{character(1)} Spectrum type used for
+QTOF MS2 matching. Required if the QTOF database contains a
+\code{spectrum_type} column; otherwise ignored.}
+
+\item{fragment_resolution}{\code{character(1)} Fragment mass
+resolution used for spectral matching: \code{"unit"} or \code{"high"}.
+Default is \code{"unit"}.}
+
+\item{tol}{\code{numeric(1)} Absolute fragment m/z matching
+tolerance in Da. Default is 0.01.}
 }
 \value{
-A \code{data.frame} containing existing and newly identified compound
-associations with the following columns:
+A data.frame containing existing and newly identified
+compound associations with the following columns:
 \itemize{
 \item \code{ref_compound_accession}: Reference compound accession.
 \item \code{ref_experiment_accession}: Reference experiment accession.
@@ -83,29 +89,45 @@ associations with the following columns:
 \item \code{target_mode}: Target ionization mode.
 }
 
-Associations are based on persistent accession numbers rather than
-database-specific identifiers or filenames. They remain valid after
-database merging or renaming, provided that accession numbers are
-preserved.
+Associations are based on persistent accession numbers rather
+than database-specific identifiers or filenames. They remain
+valid after database merging or renaming, provided that accession
+numbers are preserved.
 
-New associations are added only if the corresponding combination of
-reference and target compound and experiment accessions is not already
-present in the association table.
+New associations are added only if the corresponding combination
+of reference and target compound and experiment accessions is
+not already present. Existing associations are not replaced.
 }
 \description{
-\code{FillAssocFTnQTOFn_SQL()} finds associations between FTMS and QTOFMS
-compounds based on retention time alignment, MS2 peak similarity, and
-alignment rules. It updates and returns the association table (\code{Assoc}).
+Identifies compound associations between FTMS and QTOF experiments
+based on precursor mass matching, predicted retention times and
+MS2 fragment matching. Validated candidate associations are added
+to an accession-based association table.
 }
 \details{
-The function:
-\itemize{
-\item loads FT and QTOF compounds from SQL databases,
-\item computes expected RT alignment using regression parameters,
-\item finds candidate matches using SQL-assisted search,
-\item filters candidates using MS2 peak similarity,
-\item appends validated associations to \code{Assoc}.
+For each reference FTMS compound, candidate target compounds
+are selected based on precursor mass and retention-time tolerances.
+Expected target retention times are calculated using the
+previously established piecewise regression model.
+
+Candidate compounds are filtered according to the fraction of
+reference MS2 fragment ions matched in the target spectrum.
+Fragment masses are compared at unit or high resolution.
+
+For opposite-polarity comparisons, precursor and fragment masses
+are corrected assuming corresponding singly charged protonated
+and deprotonated ions.
+
+Candidates satisfying all matching criteria are ranked by
+increasing retention-time error, decreasing spectral matching
+ratio and increasing precursor mass error.
+
+Only the highest-ranked target candidate is selected for each
+reference compound. Multiple reference compounds may be
+associated with the same target compound.
 }
+\seealso{
+\code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}}
 }
 \author{
 Rebecca Dauwe, Ahlam Mentag
