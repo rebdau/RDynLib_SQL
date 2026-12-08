@@ -18,8 +18,8 @@ Aligning_FT_QTOF_SQL(
   minPeaks = 0.6,
   startpoint = 1,
   save_assoc = FALSE,
-  aggregated_Ft = FALSE,
-  aggregated_QTOF = FALSE
+  spectrum_type_FT = NULL,
+  spectrum_type_QTOF = NULL
 )
 }
 \arguments{
@@ -32,8 +32,10 @@ Aligning_FT_QTOF_SQL(
 \item{QTOF_expnr}{\code{numeric(1)} the QTOF experiment to align with the previous
 FTMS experiment.}
 
-\item{Assoc}{\code{character(1)} the file that contains some previous alignment
-results done by the user. If \code{NULL} we create it in the function.}
+\item{Assoc}{\code{NULL}, a \code{data.frame} containing previously established
+compound associations, or the path to a tab-delimited
+association file. If \code{NULL} or if the specified file does
+not exist, an empty association table is initialized.}
 
 \item{err}{\code{numeric(1)} is the m/z tolerance window used to decide which QTOF
 peaks are potential isomeric matches for a given FT peak.}
@@ -59,21 +61,36 @@ the minimum retention time for the first knot in piecewise regression.}
 \item{save_assoc}{\code{logical(1)} If true we add the alignment result to the
 Assoc text file.}
 
-\item{aggregated_Ft}{\code{logical(1)} If true the use of the aggregated ftms
-spectra of all levels is involved.}
+\item{spectrum_type_FT}{\code{character(1)} Spectrum type to use for the FT-MS
+spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
+column, all spectra are used.}
 
-\item{aggregated_QTOF}{\code{logical(1)} If true the use of the aggregated QTOF
-spectra of all collision energies is involved.}
+\item{spectrum_type_QTOF}{\code{character(1)} Spectrum type to use for the QTOF
+spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
+column, all spectra are used.}
 }
 \value{
-A \code{data.frame} containing the matched FT–QTOF compounds with columns:
+A \code{data.frame} containing existing and newly identified compound
+associations with the following columns:
 \itemize{
-\item \code{ref_compid}: FTMS compound ID
-\item \code{target_compid}: QTOF compound ID
-\item \code{ref_database}: filename of the FTMS database
-\item \code{target_database}: filename of the QTOF database.
-This table is updated with new associations found by the alignment procedure.
+\item \code{ref_compound_accession}: Reference compound accession.
+\item \code{ref_experiment_accession}: Reference experiment accession.
+\item \code{ref_instrument}: Reference instrument.
+\item \code{ref_mode}: Reference ionization mode.
+\item \code{target_compound_accession}: Target compound accession.
+\item \code{target_experiment_accession}: Target experiment accession.
+\item \code{target_instrument}: Target instrument.
+\item \code{target_mode}: Target ionization mode.
 }
+
+Associations are based on persistent accession numbers rather than
+database-specific identifiers or filenames. They remain valid after
+database merging or renaming, provided that accession numbers are
+preserved.
+
+New associations are added only if the corresponding combination of
+reference and target compound and experiment accessions is not already
+present in the association table.
 }
 \description{
 \code{Aligning_FT_QTOF_SQL()} aligns FTMS and QTOF experiments with the same
@@ -99,5 +116,5 @@ file.
 }
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

@@ -2,7 +2,7 @@
 % Please edit documentation in R/FillAssocFTnFTpn_SQL.R
 \name{FillAssocFTnFTpn_SQL}
 \alias{FillAssocFTnFTpn_SQL}
-\title{Associate FT and QTOF features using SQL and MS2 matching}
+\title{Associate compounds between negative and positive ionization modes}
 \usage{
 FillAssocFTnFTpn_SQL(
   FTn_con,
@@ -17,78 +17,128 @@ FillAssocFTnFTpn_SQL(
   minIon,
   polarity_ftn = 0,
   polarity_ftp = 1,
-  FTn_path,
-  FTp_path
+  spectrum_type_FTn = NULL,
+  spectrum_type_FTp = NULL,
+  fragment_resolution = c("unit", "high"),
+  tol = 0.01
 )
 }
 \arguments{
-\item{FTn_con}{\code{DBIConnection}
-A DBI connection object to the reference SQLite database.}
+\item{FTn_con}{DBI connection to the negative-mode DynLib database.}
 
-\item{FTp_con}{\code{DBIConnection}
-A DBI connection object to the SQLite database to align with.}
+\item{FTp_con}{DBI connection to the positive-mode DynLib database.}
 
-\item{Assoc}{\code{data.frame} A table storing previously detected associations.
-Will be filled with the new association if they are not already
-in the assoc table.}
+\item{Assoc}{Existing association data.frame or NULL. If NULL,
+an empty association table is initialized.}
 
-\item{FTn_expnr}{\code{numeric(1)} the reference experiment to align.}
+\item{FTn_expnr}{Identifier of the negative-mode experiment.}
 
-\item{FTp_expnr}{\code{numeric(1)} the experiment to align with the previous
-reference experiment.}
+\item{FTp_expnr}{Identifier of the positive-mode experiment.}
 
-\item{cutoff}{\code{numeric(1)}
-Minimum retention time to consider for FT compounds.}
+\item{cutoff}{Numeric. Minimum reference retention time considered
+for compound association. Defaults to 1.}
 
-\item{rg}{\code{numeric(6)}
-Regression coefficients for retention-time alignment.}
+\item{rg}{Numeric vector of six parameters describing the
+piecewise linear retention-time regression model, as returned
+by \code{RegressionPie_LCalign_SQL()}.}
 
-\item{lc.err}{\code{numeric(1)}
-Allowed retention-time error window after regression transformation.}
+\item{lc.err}{Numeric. Maximum absolute deviation from the
+predicted target retention time.}
 
-\item{err}{\code{numeric(1)}
-Error threshold for candidate match search (\code{Find_cand_matches_SQL}).}
+\item{err}{Numeric. Maximum absolute precursor m/z deviation
+in Da after correction for the difference between ionization modes.}
 
-\item{minIon}{\code{numeric(1)}
-The minimum matching ions between spectra of peak pairs, which are found
-after applying the regression model, and which are the final matching
-written in the Assoc table. (default \code{0.02}).}
+\item{minIon}{Numeric between 0 and 1. Minimum proportion of
+negative-mode fragment ions matched in the positive-mode
+spectrum required to retain a candidate association.}
 
-\item{polarity_ftn}{\code{Integer (0/1)} Polarity of negative FTMS or QTOF experiment.}
+\item{polarity_ftn}{Numeric. Polarity identifier used to retrieve
+negative-mode MS2 spectra. Defaults to 0.}
 
-\item{polarity_ftp}{\code{Integer (0/1)} Polarity of positive FTMS or QTOF experiment.}
+\item{polarity_ftp}{Numeric. Polarity identifier used to retrieve
+positive-mode MS2 spectra. Defaults to 1.}
 
-\item{FTn_path}{\code{character(1)} the path to the reference database with
-negative polarity.}
+\item{spectrum_type_FTn}{Character or NULL. Spectrum type used
+for MS2 fragment retrieval in the negative-mode experiment.}
 
-\item{FTp_path}{\code{character(1)} the path of the SQL database to align with.}
+\item{spectrum_type_FTp}{Character or NULL. Spectrum type used
+for MS2 fragment retrieval in the positive-mode experiment.}
 
-\item{aggregated_Ft}{\code{logical(1)}
-Whether to use aggregated FTMS spectra.}
+\item{fragment_resolution}{Character specifying fragment mass
+resolution: \code{"unit"} for nominal fragment masses or \code{"high"}
+for accurate fragment masses. Defaults to \code{"unit"}.
+When comparing unit-resolution and high-resolution spectra,
+use \code{"unit"} to perform matching based on nominal fragment
+masses in both spectra.}
 
-\item{aggregated_QTOF}{\code{logical(1)}
-Whether to use aggregated QTOF MS2 spectra.}
+\item{tol}{Numeric. Absolute fragment m/z matching tolerance
+in Da. Defaults to 0.01.}
 }
 \value{
-\code{data.frame}
-The updated association table with new FTMS–QTOF matches appended.
+A \code{data.frame} containing existing and newly identified
+compound associations with the following columns:
+\describe{
+\item{ref_compound_accession}{Reference compound accession.}
+\item{ref_experiment_accession}{Reference experiment accession.}
+\item{ref_instrument}{Reference instrument.}
+\item{ref_mode}{Reference ionization mode.}
+\item{target_compound_accession}{Target compound accession.}
+\item{target_experiment_accession}{Target experiment accession.}
+\item{target_instrument}{Target instrument.}
+\item{target_mode}{Target ionization mode.}
+}
+
+Associations are based on persistent accession numbers rather
+than database-specific identifiers or filenames. They remain valid
+after database merging or renaming, provided that accession
+numbers are preserved.
+
+New associations are added only if the corresponding combination
+of reference and target compound and experiment accessions is not
+already present in the association table.
 }
 \description{
-\code{FillAssocFTnFTpn_SQL()} finds associations between experiments from the same
-instrument type, the one with negative polarity should be considered as
-reference, based on retention time alignment, MS2 peak similarity,
-and alignment rules. It updates and returns the association table (\code{Assoc}).
+Identifies associations between compounds detected in negative and
+positive ionization modes based on precursor m/z, aligned retention
+times and MS2 fragment matching.
 }
 \details{
-The function:
-\itemize{
-\item loads both databases compounds from SQL databases,
-\item computes expected RT alignment using regression parameters,
-\item finds candidate matches using SQL-assisted search,
-\item filters candidates using MS2 peak similarity,
-\item appends validated associations to \code{Assoc}.
+Candidate positive-mode compounds are identified for each
+negative-mode reference compound based on precursor m/z and
+predicted retention time.
+
+Precursor m/z values are corrected using a mass difference of
+2.014553 Da, assuming singly charged deprotonated and protonated
+molecules (\verb{[M-H]-} and \verb{[M+H]+}, respectively).
+
+Target retention times are predicted using the complete piecewise
+linear regression model, including up to two breakpoints.
+
+MS2 fragment matching is performed using a mass shift of 2 Da
+for nominal fragment masses or 2.014553 Da for accurate fragment
+masses. In unit-resolution mode, fragment m/z values from both
+spectra are rounded to nominal masses before comparison.
+
+The spectral matching ratio is calculated as the proportion of
+negative-mode fragment ions having a corresponding fragment ion
+in the positive-mode spectrum after mass-shift correction.
+Candidates without usable MS2 fragment data or with a matching
+ratio below \code{minIon} are excluded.
+
+Validated candidates are ranked according to:
+\enumerate{
+\item Increasing absolute retention-time deviation.
+\item Decreasing spectral matching ratio.
+\item Increasing absolute precursor m/z deviation.
 }
+
+Only the highest-ranked candidate is retained for each reference
+compound during the current alignment. Multiple reference compounds
+may be associated with the same target compound.
+}
+\seealso{
+\code{\link[=Aligning_FTn_FTp_SQL]{Aligning_FTn_FTp_SQL()}}
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

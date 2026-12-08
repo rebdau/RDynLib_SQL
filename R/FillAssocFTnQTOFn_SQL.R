@@ -52,12 +52,6 @@
 #' @param polarity_qtof `integer(1)`  
 #'   Polarity filter for QTOF MS2 spectra (0 or 1).
 #'
-#' @param FT_path `character(1)`  
-#'   File path to the FTMS database .
-#'
-#' @param QTOF_path `character(1)`  
-#'   File path to the QTOF database.
-#'
 #' @param spectrum_type_FT `character(1)` Spectrum type to use for the FT-MS
 #'        spectra. If `NULL` and the database does not contain a `spectrum_type`
 #'        column, all spectra are used.
@@ -66,8 +60,25 @@
 #'        spectra. If `NULL` and the database does not contain a `spectrum_type`
 #'        column, all spectra are used.
 #'
-#' @return `data.frame`  
-#'   The updated association table with new FTMS–QTOF matches appended.
+#' @return A `data.frame` containing existing and newly identified compound
+#'   associations with the following columns:
+#' - `ref_compound_accession`: Reference compound accession.
+#' - `ref_experiment_accession`: Reference experiment accession.
+#' - `ref_instrument`: Reference instrument.
+#' - `ref_mode`: Reference ionization mode.
+#' - `target_compound_accession`: Target compound accession.
+#' - `target_experiment_accession`: Target experiment accession.
+#' - `target_instrument`: Target instrument.
+#' - `target_mode`: Target ionization mode.
+#'
+#' Associations are based on persistent accession numbers rather than
+#' database-specific identifiers or filenames. They remain valid after
+#' database merging or renaming, provided that accession numbers are
+#' preserved.
+#'
+#' New associations are added only if the corresponding combination of
+#' reference and target compound and experiment accessions is not already
+#' present in the association table.
 #'
 #' @importFrom DBI dbConnect
 #'
@@ -75,7 +86,7 @@
 #'
 #' @importFrom RSQLite SQLite
 #'
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #'
 #' @export
 
@@ -92,41 +103,49 @@ FillAssocFTnQTOFn_SQL <- function(
     minIon = 0.02,
     polarity_ft = 0,
     polarity_qtof = 0,
-    FT_path,
-    QTOF_path,
     spectrum_type_FT = NULL,
     spectrum_type_QTOF = NULL
 ) {
   
-  # Load FT compounds
+  # Load FT compounds and experiment metadata
   ft.exp <- DBI::dbGetQuery(
     FT_con,
     "
-    SELECT
-      retention_time,
-      mass_measured,
-      compound_id,
-      expid
-    FROM ms_compound
-    WHERE expid = ?
-    ",
-    params = list(FT_expnr)
+  SELECT
+    c.retention_time,
+    c.mass_measured,
+    c.compound_id,
+    c.expid,
+    c.compound_accession,
+    e.experiment_accession,
+    e.machine AS instrument,
+    e.mode
+  FROM ms_compound c
+  JOIN experiment e ON c.expid = e.expid
+  WHERE c.expid = ?
+  ",
+    params = list(as.character(FT_expnr))
   )
   
   
-  # Load QTOF compounds
+  # Load QTOF compounds and experiment metadata
   syn.exp <- DBI::dbGetQuery(
     QTOF_con,
     "
-    SELECT
-      retention_time,
-      mass_measured,
-      compound_id,
-      expid
-    FROM ms_compound
-    WHERE expid = ?
-    ",
-    params = list(QTOF_expnr)
+  SELECT
+    c.retention_time,
+    c.mass_measured,
+    c.compound_id,
+    c.expid,
+    c.compound_accession,
+    e.experiment_accession,
+    e.machine AS instrument,
+    e.mode
+  FROM ms_compound c
+  JOIN experiment e ON c.expid = e.expid
+  WHERE c.expid = ?
+  ",
+    params = list(as.character(QTOF_expnr))
   )
   
   
@@ -320,23 +339,7 @@ FillAssocFTnQTOFn_SQL <- function(
     
     
     # Predict QTOF retention time
-    t1.tR <- ifelse(
-      rg[3] != 0 && x.tR > rg[3],
-      x.tR - rg[3],
-      0
-    )
-    
-    t2.tR <- ifelse(
-      rg[5] != 0 && x.tR > rg[5],
-      x.tR - rg[5],
-      0
-    )
-    
-    
-    y.tR <- rg[1] +
-      rg[2] * x.tR +
-      rg[4] * t1.tR +
-      rg[6] * t2.tR
+    y.tR <- predict_aligned_rt(x.tR, rg)
     
     
     y.l <- y.tR - lc.err
@@ -439,22 +442,43 @@ FillAssocFTnQTOFn_SQL <- function(
     ]
     
     
-    # Create association
+    # Retrieve reference and target compound metadata
+    ref <- ft.exp[i, , drop = FALSE]
+    
+    target <- syn.exp[
+      syn.exp$compound_id == pres1$compound_id[1],
+      , drop = FALSE
+    ]
+    
+    # Verify that the target compound is uniquely identified
+    if (nrow(target) != 1L) {
+      stop("Target compound could not be uniquely identified.")
+    }
+    
+    # Create association using persistent accessions
     new_row <- data.frame(
-      ref_compid = COMPID,
-      target_compid = pres1$compound_id[1],
-      ref_database = basename(FT_path),
-      target_database = basename(QTOF_path),
+      ref_compound_accession = ref$compound_accession,
+      ref_experiment_accession = ref$experiment_accession,
+      ref_instrument = ref$instrument,
+      ref_mode = ref$mode,
+      target_compound_accession = target$compound_accession,
+      target_experiment_accession = target$experiment_accession,
+      target_instrument = target$instrument,
+      target_mode = target$mode,
       stringsAsFactors = FALSE
     )
     
     
     # Check whether association already exists
     is_new <- !any(
-      Assoc$ref_compid == new_row$ref_compid &
-        Assoc$target_compid == new_row$target_compid &
-        Assoc$ref_database == new_row$ref_database &
-        Assoc$target_database == new_row$target_database
+      Assoc$ref_compound_accession ==
+        new_row$ref_compound_accession &
+        Assoc$ref_experiment_accession ==
+        new_row$ref_experiment_accession &
+        Assoc$target_compound_accession ==
+        new_row$target_compound_accession &
+        Assoc$target_experiment_accession ==
+        new_row$target_experiment_accession
     )
     
     

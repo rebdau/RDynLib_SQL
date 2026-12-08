@@ -2,7 +2,7 @@
 % Please edit documentation in R/Aligning_FTn_FTp_SQL.R
 \name{Aligning_FTn_FTp_SQL}
 \alias{Aligning_FTn_FTp_SQL}
-\title{Aligning compounds from the same instrument}
+\title{Align experiments acquired in negative and positive ionization modes}
 \usage{
 Aligning_FTn_FTp_SQL(
   FTn_path,
@@ -17,81 +17,168 @@ Aligning_FTn_FTp_SQL(
   minIon = 0.01,
   minPeaks = 0.6,
   startpoint = 1,
-  save_assoc = FALSE
+  save_assoc = FALSE,
+  spectrum_type_FTn = NULL,
+  spectrum_type_FTp = NULL,
+  fragment_resolution = c("unit", "high")
 )
 }
 \arguments{
-\item{FTn_path}{\code{character(1)} the path to the reference database with
-negative polarity.}
+\item{FTn_path}{Character(1). Path to the negative-mode DynLib
+SQLite database.}
 
-\item{FTp_path}{\code{character(1)} the path of the SQL database to align with.}
+\item{FTp_path}{Character(1). Path to the positive-mode DynLib
+SQLite database.}
 
-\item{FTn_expnr}{\code{numeric(1)} the reference experiment to align.}
+\item{FTn_expnr}{Identifier of the negative-mode reference experiment.}
 
-\item{FTp_expnr}{\code{numeric(1)} the experiment to align with the previous
-reference experiment.}
+\item{FTp_expnr}{Identifier of the positive-mode target experiment.}
 
-\item{Assoc}{\code{character(1)} the file that contains some previous alignment
-results done by the user. If \code{NULL} we create it in the function.}
+\item{Assoc}{NULL, a data.frame containing existing associations,
+or a character string specifying the path to a tab-delimited
+association file. If NULL or if the specified file does not exist,
+an empty association table is initialized.}
 
-\item{err}{\code{numeric(1)} is the m/z tolerance window used to decide which QTOF
-peaks are potential isomeric matches for a given FT peak.}
+\item{err}{Numeric(1). Absolute precursor m/z tolerance in Da,
+applied after correction for the difference between ionization
+modes. Defaults to 0.02.}
 
-\item{t.ini}{\code{numeric(1)} used in the \code{Aligning_General_SQL()} to define the
-number of neighboring peaks.}
+\item{t.ini}{Numeric(1). Parameter controlling the number of
+neighboring peaks considered during the initial local alignment
+performed by \code{Aligning_General_SQL()}. Defaults to 5.}
 
-\item{lc.err}{\code{numeric(1)} the retention-time alignment tolerance.}
+\item{lc.err}{Numeric(1). Maximum absolute deviation from the
+predicted target retention time during final compound association.
+Defaults to 1.}
 
-\item{rng}{\code{numeric(1)} used in \code{RemoveOutliers()} refers to the number of
-standard  deviations used to define the outlier cutoff.}
+\item{rng}{Numeric(1). Number of standard deviations used to
+define the outlier cutoff during retention-time outlier removal.
+Defaults to 2.}
 
-\item{minIon}{\code{numeric(1)}
-The minimum matching ions between spectra of peak pairs, which are found
-after applying the regression model, and which are the final matching
-written in the Assoc table. (default \code{0.01}).}
+\item{minIon}{Numeric(1) between 0 and 1. Minimum proportion of
+negative-mode fragment ions matched in the positive-mode spectrum
+required for final compound association. Defaults to 0.01.}
 
-\item{minPeaks}{Numeric. Minimum MS2 matching ratio required.}
+\item{minPeaks}{Numeric(1) between 0 and 1. Minimum proportion of
+negative-mode fragment ions matched in the positive-mode spectrum
+required to retain compound pairs for retention-time regression.
+Defaults to 0.6.}
 
-\item{startpoint}{\code{numeric(1)} used in \code{RegressionPie_LCalign()} refers to
-the minimum retention time for the first knot in piecewise regression.}
+\item{startpoint}{Numeric(1). Minimum retention time considered
+for the first breakpoint in the piecewise linear regression.
+Defaults to 1.}
 
-\item{save_assoc}{\code{logical(1)} If true we add the alignment result to the
-Assoc text file.}
+\item{save_assoc}{Logical(1). If TRUE and \code{Assoc} specifies a file
+path, the updated association table is written to that file.
+Defaults to FALSE.}
+
+\item{spectrum_type_FTn}{Character(1) or NULL. Spectrum type used
+for MS2 fragment retrieval in the negative-mode experiment.
+Must be specified if the database contains a \code{spectrum_type}
+column. Otherwise, no spectrum-type filtering is applied.}
+
+\item{spectrum_type_FTp}{Character(1) or NULL. Spectrum type used
+for MS2 fragment retrieval in the positive-mode experiment.
+Must be specified if the database contains a \code{spectrum_type}
+column. Otherwise, no spectrum-type filtering is applied.}
+
+\item{fragment_resolution}{Character specifying fragment mass
+resolution: \code{"unit"} for nominal fragment masses or \code{"high"}
+for accurate fragment masses. Defaults to \code{"unit"}.
+When comparing unit-resolution and high-resolution spectra,
+use \code{"unit"} to perform matching based on nominal fragment
+masses in both spectra.}
 }
 \value{
-A \code{data.frame} containing the matched FTMSn-FTMSp or QTOFn-QTOFp
-compounds with columns:
-\itemize{
-\item \code{ref_compid}: FTMSneg or QTOFneg compound ID
-\item \code{target_compid}: FTMSpos or QTOFpos compound ID
-\item \code{ref_database}: filename of the reference database
-\item \code{target_database}: filename of the database to align with.
-This table is updated with new associations found by the alignment procedure.
+A \code{data.frame} containing existing and newly identified
+compound associations with the following columns:
+\describe{
+\item{ref_compound_accession}{Reference compound accession.}
+\item{ref_experiment_accession}{Reference experiment accession.}
+\item{ref_instrument}{Reference instrument.}
+\item{ref_mode}{Reference ionization mode.}
+\item{target_compound_accession}{Target compound accession.}
+\item{target_experiment_accession}{Target experiment accession.}
+\item{target_instrument}{Target instrument.}
+\item{target_mode}{Target ionization mode.}
 }
+
+Associations are based on persistent accession numbers rather
+than database-specific identifiers or filenames. They remain valid
+after database merging or renaming, provided that accession
+numbers are preserved.
+
+New associations are added only if the corresponding combination
+of reference and target compound and experiment accessions is not
+already present in the association table. Existing associations
+are preserved.
 }
 \description{
-\code{Aligning_FTn_FTp_SQL()} can align FTneg-FTpos or QTOFneg-QTOFpos, the
-reference experiment is always the one with the negative ionization mode
-and adds the aligned compounds to a given text file.
+Aligns compounds detected in negative and positive ionization modes
+using precursor m/z, retention times and MS2 fragment matching.
+The negative-mode experiment is always used as the reference.
+The function supports alignment of FTMS or QTOF experiments.
 }
 \details{
-the function reads the both sql databases FTMS or QTOF, and extracts
-their modes, create an output file to store the alignment results in a .txt
-file if it's already given by the user otherwise we create a new one.
-Then calls a set of defined functions :
-\itemize{
-\item \code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}: performs the local alignment, and adjust the mz
-values if the alignment is between two different polarities.
-\item \code{matchFTSyn_SQL()}: removes the matches found by the previous function
-if they contain fewer than \code{minIon} matched peaks.
-\item \code{RemoveOutliers()}: calculate the standard deviation in the rt difference
-found between each matched feature and remove all rows outside a range.
-\item \code{RegressionPie_LCalign()}: apply a regression model  to reduce the
-influence of false matches and outliers.
-\item \code{FillAssocFTnQTOFn_SQL()}: store the final aligned compounds to a .txt
-file.
+The alignment procedure consists of five successive steps:
+
+\enumerate{
+\item Initial local alignment using \code{Aligning_General_SQL()}.
+Potential compound pairs are identified based on precursor m/z
+and retention-time relationships, accounting for the difference
+between negative and positive ionization modes.
+
+\item Spectral validation using \code{matchNegPos_SQL()}.
+Initial compound pairs are retained if their MS2 fragment
+matching ratio is greater than or equal to \code{minPeaks}.
+
+\item Retention-time outlier removal using \code{RemoveOutliers()}.
+Compound pairs with inconsistent retention-time differences
+are excluded.
+
+\item Retention-time regression using
+\code{RegressionPie_LCalign_SQL()}.
+A robust piecewise linear regression model with up to two
+breakpoints is fitted to the retained compound pairs.
+
+\item Final compound association using \code{FillAssocFTnFTpn_SQL()}.
+Candidate compounds are identified based on precursor m/z
+and predicted retention times. Candidates are retained if
+their MS2 fragment matching ratio is greater than or equal
+to \code{minIon}. Validated candidates are ranked by increasing
+retention-time deviation, decreasing spectral matching ratio
+and increasing precursor m/z deviation. The highest-ranked
+candidate is retained for each reference compound.
 }
+
+Precursor m/z correction assumes singly charged deprotonated
+and protonated molecules (\verb{[M-H]-} and \verb{[M+H]+}, respectively).
+
+MS2 fragment matching is performed using a mass shift of 2 Da
+for nominal fragment masses or 2.014553 Da for accurate fragment
+masses. In unit-resolution mode, fragment m/z values from both
+spectra are rounded to nominal masses before comparison.
+
+The spectral matching ratio is calculated as the proportion of
+negative-mode fragment ions having a corresponding fragment ion
+in the positive-mode spectrum after mass-shift correction.
+This ratio is directional and is not a symmetric spectral
+similarity score.
+
+The parameters \code{minPeaks} and \code{minIon} allow independent control
+of spectral validation during retention-time regression and
+final compound association, respectively. A more stringent
+threshold may be used for regression than for final association.
+
+Multiple reference compounds may be associated with the same
+target compound. A one-to-one correspondence is not enforced.
+
+Both databases must contain persistent compound and experiment
+accession numbers.
+}
+\seealso{
+\code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}}, \code{\link[=Aligning_Exp_SQL]{Aligning_Exp_SQL()}}
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

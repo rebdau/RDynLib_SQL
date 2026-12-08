@@ -26,7 +26,10 @@
 #' 
 #' @param minPeaks `Numeric(1)` Minimum matching ratio (default 0.2).
 #' 
-#'
+#' @param fragment_resolution Character specifying fragment mass
+#'   resolution: `"unit"` for nominal fragment masses or `"high"`
+#'   for accurate fragment masses. Defaults to `"unit"`.
+#'   
 #' @return Filtered `LCal` with MS2-supported neg–pos pairs.
 #'
 #' @import DBI RSQLite
@@ -35,207 +38,68 @@ matchNegPos_SQL <- function(
     LCal,
     FTn_con,
     FTp_con,
+    FTn_expnr,
+    FTp_expnr,
     polarity_ftn = 0,
     polarity_ftp = 1,
-    minIon = 0.2,
+    minPeaks = 0.2,
     tol = 0.01,
     spectrum_type_FTn = NULL,
-    spectrum_type_FTp = NULL
+    spectrum_type_FTp = NULL,
+    fragment_resolution = c("unit", "high")
 ) {
+  
+  fragment_resolution <- match.arg(fragment_resolution)
   
   if (is.null(LCal) || nrow(LCal) == 0) {
     return(LCal)
   }
   
-  
-  # Check whether spectrum_type exists
-  has_type_FTn <- "spectrum_type" %in%
-    DBI::dbListFields(FTn_con, "msms_spectrum")
-  
-  has_type_FTp <- "spectrum_type" %in%
-    DBI::dbListFields(FTp_con, "msms_spectrum")
-  
-  
-  # If spectrum_type exists, user must provide a value
-  if (has_type_FTn && is.null(spectrum_type_FTn)) {
-    stop(
-      "`spectrum_type_FTn` must be provided because ",
-      "`spectrum_type` exists in the FTn database."
-    )
-  }
-  
-  if (has_type_FTp && is.null(spectrum_type_FTp)) {
-    stop(
-      "`spectrum_type_FTp` must be provided because ",
-      "`spectrum_type` exists in the FTp database."
-    )
-  }
-  
-  
-  # Build FTn query
-  query_FTn <- "
-    SELECT
-      s.compound_id,
-      p.mz
-    FROM msms_spectrum s
-    JOIN msms_spectrum_peak p
-      USING(spectrum_id)
-    WHERE s.ms_level = ?
-      AND s.polarity = ?
-  "
-  
-  params_FTn <- list(
-    2,
-    polarity_ftn
-  )
-  
-  
-  # Add spectrum type filter only if column exists
-  if (has_type_FTn) {
-    
-    query_FTn <- paste0(
-      query_FTn,
-      " AND s.spectrum_type = ?"
-    )
-    
-    params_FTn <- c(
-      params_FTn,
-      list(spectrum_type_FTn)
-    )
-  }
-  
-  
-  # Build FTp query
-  query_FTp <- "
-    SELECT
-      s.compound_id,
-      p.mz
-    FROM msms_spectrum s
-    JOIN msms_spectrum_peak p
-      USING(spectrum_id)
-    WHERE s.ms_level = ?
-      AND s.polarity = ?
-  "
-  
-  params_FTp <- list(
-    2,
-    polarity_ftp
-  )
-  
-  
-  # Add spectrum type filter only if column exists
-  if (has_type_FTp) {
-    
-    query_FTp <- paste0(
-      query_FTp,
-      " AND s.spectrum_type = ?"
-    )
-    
-    params_FTp <- c(
-      params_FTp,
-      list(spectrum_type_FTp)
-    )
-  }
-  
-  
-  # Extract MS2 peaks
-  ms2_neg_df <- DBI::dbGetQuery(
+  # Retrieve experiment-specific MS2 spectra
+  ms2_neg <- load_alignment_ms2(
     FTn_con,
-    query_FTn,
-    params = params_FTn
+    FTn_expnr,
+    polarity_ftn,
+    spectrum_type_FTn
   )
   
-  ms2_pos_df <- DBI::dbGetQuery(
+  ms2_pos <- load_alignment_ms2(
     FTp_con,
-    query_FTp,
-    params = params_FTp
+    FTp_expnr,
+    polarity_ftp,
+    spectrum_type_FTp
   )
   
-  
-  # Check spectra
-  if (nrow(ms2_neg_df) == 0) {
-    warning("No matching MS2 spectra found in the FTn database.")
+  if (length(ms2_neg) == 0L ||
+      length(ms2_pos) == 0L) {
+    
+    warning("No MS2 spectra found in one or both experiments.")
+    
     return(LCal[0, , drop = FALSE])
   }
   
-  if (nrow(ms2_pos_df) == 0) {
-    warning("No matching MS2 spectra found in the FTp database.")
-    return(LCal[0, , drop = FALSE])
-  }
+  # Initialize vector of spectral matching ratios
+  ratios <- rep(NA_real_, nrow(LCal))
   
-  
-  # Split peaks by compound
-  ms2_neg <- split(
-    ms2_neg_df$mz,
-    ms2_neg_df$compound_id
-  )
-  
-  ms2_pos <- split(
-    ms2_pos_df$mz,
-    ms2_pos_df$compound_id
-  )
-  
-  
-  # Filter candidate pairs
-  i <- 1
-  
-  while (i <= nrow(LCal)) {
+  # Evaluate initial alignment candidates
+  for (i in seq_len(nrow(LCal))) {
     
-    neg_id <- LCal[i, 1]
-    pos_id <- LCal[i, 7]
+    neg_id <- as.character(LCal[i, 1])
+    pos_id <- as.character(LCal[i, 7])
     
-    neg_peaks <- ms2_neg[[as.character(neg_id)]]
-    pos_peaks <- ms2_pos[[as.character(pos_id)]]
-    
-    
-    # Remove pairs without MS2 spectra
-    if (is.null(neg_peaks) || is.null(pos_peaks)) {
-      LCal <- LCal[-i, , drop = FALSE]
-      next
-    }
-    
-    
-    # Remove missing values
-    neg_peaks <- neg_peaks[!is.na(neg_peaks)]
-    pos_peaks <- pos_peaks[!is.na(pos_peaks)]
-    
-    if (length(neg_peaks) == 0 ||
-        length(pos_peaks) == 0) {
-      
-      LCal <- LCal[-i, , drop = FALSE]
-      next
-    }
-    
-    
-    # Adjust positive-mode fragments
-    pos_peaks <- pos_peaks - 2
-    
-    
-    # Count matching ions
-    same_ion <- sum(
-      vapply(
-        neg_peaks,
-        function(x) {
-          any(abs(pos_peaks - x) <= tol)
-        },
-        logical(1)
-      )
+    ratios[i] <- match_neg_pos_fragments(
+      neg_peaks = ms2_neg[[neg_id]],
+      pos_peaks = ms2_pos[[pos_id]],
+      tol = tol,
+      fragment_resolution = fragment_resolution
     )
-    
-    
-    # Fraction of FTn ions found in FTp
-    ratio <- same_ion / length(neg_peaks)
-    
-    
-    if (ratio < minIon) {
-      LCal <- LCal[-i, , drop = FALSE]
-      next
-    }
-    
-    
-    i <- i + 1
   }
   
+  # Retain spectrally supported candidates
+  keep <- which(
+    !is.na(ratios) &
+      ratios >= minPeaks
+  )
   
-  unique(LCal)
+  return(unique(LCal[keep, , drop = FALSE]))
 }

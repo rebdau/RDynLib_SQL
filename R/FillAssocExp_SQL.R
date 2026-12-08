@@ -22,14 +22,28 @@
 #'   between experiments.
 #' @param err Numeric. Mass tolerance used for matching compounds between
 #'   experiments.
-#' @param db_path Character. Path to the SQLite database. The database file
-#'   name is stored in the resulting association table.
 #'
-#' @return A data frame containing the compound associations with the columns
-#'   `ref_compid`, `target_compid`, `ref_database`, and `target_database`.
-#'   Duplicate associations are removed.
+#' @return A `data.frame` containing existing and newly identified compound
+#'   associations with the following columns:
+#' - `ref_compound_accession`: Reference compound accession.
+#' - `ref_experiment_accession`: Reference experiment accession.
+#' - `ref_instrument`: Reference instrument.
+#' - `ref_mode`: Reference ionization mode.
+#' - `target_compound_accession`: Target compound accession.
+#' - `target_experiment_accession`: Target experiment accession.
+#' - `target_instrument`: Target instrument.
+#' - `target_mode`: Target ionization mode.
 #'
-#' @author Ahlam Mentag
+#' Associations are based on persistent accession numbers rather than
+#' database-specific identifiers or filenames. They remain valid after
+#' database merging or renaming, provided that accession numbers are
+#' preserved.
+#'
+#' New associations are added only if the corresponding combination of
+#' reference and target compound and experiment accessions is not already
+#' present in the association table.
+#'
+#' @author Rebecca Dauwe, Ahlam Mentag
 #'
 #' @export
 FillAssocExp_SQL <- function(
@@ -39,56 +53,15 @@ FillAssocExp_SQL <- function(
     target_expnr,
     rg,
     lc.err,
-    err,
-    db_path
+    err
 ) {
   
-  # Initialize association table
-  if (is.null(Assoc)) {
-    Assoc <- data.frame(
-      ref_compid = integer(0),
-      target_compid = integer(0),
-      ref_database = character(0),
-      target_database = character(0),
-      stringsAsFactors = FALSE
-    )
-  }
+  # Initialize or validate association table
+  Assoc <- load_assoc(Assoc)$Assoc_df
   
-  
-  # Extract compounds from reference experiment
-  ref.exp <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "
-      SELECT
-        retention_time,
-        mass_measured,
-        compound_id,
-        expid
-      FROM ms_compound
-      WHERE expid = %d
-      ",
-      ref_expnr
-    )
-  )
-  
-  
-  # Extract compounds from target experiment
-  target.exp <- DBI::dbGetQuery(
-    con,
-    sprintf(
-      "
-      SELECT
-        retention_time,
-        mass_measured,
-        compound_id,
-        expid
-      FROM ms_compound
-      WHERE expid = %d
-      ",
-      target_expnr
-    )
-  )
+  # Extract compounds from both experiments
+  ref.exp <- load_alignment_compounds(con, ref_expnr)
+  target.exp <- load_alignment_compounds(con, target_expnr)
   
   
   if (nrow(ref.exp) == 0 || nrow(target.exp) == 0) {
@@ -111,17 +84,13 @@ FillAssocExp_SQL <- function(
   ]
   
   
-  # Same database for reference and target
-  db_name <- basename(db_path)
-  
   
   # Search target compound for each reference compound
   for (i in seq_len(nrow(ref.o))) {
     
     mass.ref <- ref.o$mass_measured[i]
     time.ref <- ref.o$retention_time[i]
-    compid.ref <- ref.o$compound_id[i]
-    
+
     
     pres <- Find_pos_compound(
       mass.ref,
@@ -142,19 +111,18 @@ FillAssocExp_SQL <- function(
     }
     
     
-    new_row <- data.frame(
-      ref_compid = as.integer(compid.ref),
-      target_compid = as.integer(pres[1, 3]),
-      ref_database = db_name,
-      target_database = db_name,
-      stringsAsFactors = FALSE
-    )
+    # Retrieve reference and target compound metadata
+    ref <- ref.o[i, , drop = FALSE]
     
+    target <- target.o[
+      target.o$compound_id == pres[1, 3],
+      , drop = FALSE
+    ]
     
-    Assoc <- rbind(
-      Assoc,
-      new_row
-    )
+    # Construct and add association
+    new_row <- create_assoc_row(ref, target)
+    
+    Assoc <- add_assoc_row(Assoc, new_row)
   }
   
   

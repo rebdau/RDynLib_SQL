@@ -17,10 +17,8 @@ FillAssocFTnQTOFn_SQL(
   minIon = 0.02,
   polarity_ft = 0,
   polarity_qtof = 0,
-  FT_path,
-  QTOF_path,
-  aggregated_Ft = FALSE,
-  aggregated_QTOF = FALSE
+  spectrum_type_FT = NULL,
+  spectrum_type_QTOF = NULL
 )
 }
 \arguments{
@@ -63,21 +61,36 @@ Polarity filter for FTMS MS2 spectra (0 or 1).}
 \item{polarity_qtof}{\code{integer(1)}
 Polarity filter for QTOF MS2 spectra (0 or 1).}
 
-\item{FT_path}{\code{character(1)}
-File path to the FTMS database .}
+\item{spectrum_type_FT}{\code{character(1)} Spectrum type to use for the FT-MS
+spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
+column, all spectra are used.}
 
-\item{QTOF_path}{\code{character(1)}
-File path to the QTOF database.}
-
-\item{aggregated_Ft}{\code{logical(1)}
-Whether to use aggregated FTMS spectra.}
-
-\item{aggregated_QTOF}{\code{logical(1)}
-Whether to use aggregated QTOF MS2 spectra.}
+\item{spectrum_type_QTOF}{\code{character(1)} Spectrum type to use for the QTOF
+spectra. If \code{NULL} and the database does not contain a \code{spectrum_type}
+column, all spectra are used.}
 }
 \value{
-\code{data.frame}
-The updated association table with new FTMS–QTOF matches appended.
+A \code{data.frame} containing existing and newly identified compound
+associations with the following columns:
+\itemize{
+\item \code{ref_compound_accession}: Reference compound accession.
+\item \code{ref_experiment_accession}: Reference experiment accession.
+\item \code{ref_instrument}: Reference instrument.
+\item \code{ref_mode}: Reference ionization mode.
+\item \code{target_compound_accession}: Target compound accession.
+\item \code{target_experiment_accession}: Target experiment accession.
+\item \code{target_instrument}: Target instrument.
+\item \code{target_mode}: Target ionization mode.
+}
+
+Associations are based on persistent accession numbers rather than
+database-specific identifiers or filenames. They remain valid after
+database merging or renaming, provided that accession numbers are
+preserved.
+
+New associations are added only if the corresponding combination of
+reference and target compound and experiment accessions is not already
+present in the association table.
 }
 \description{
 \code{FillAssocFTnQTOFn_SQL()} finds associations between FTMS and QTOFMS
@@ -95,5 +108,5 @@ The function:
 }
 }
 \author{
-Ahlam Mentag
+Rebecca Dauwe, Ahlam Mentag
 }

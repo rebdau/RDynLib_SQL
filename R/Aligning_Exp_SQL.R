@@ -7,7 +7,10 @@
 #' @param db_path `character(1)` Path to the SQLite database.
 #' @param ref_expnr `numeric(1)` Reference experiment ID.
 #' @param target_expnr `numeric(1)` Target experiment ID.
-#' @param Assoc Association data frame or path to an existing association file.
+#' @param Assoc `NULL`, a `data.frame` containing previously established
+#'        compound associations, or the path to a tab-delimited
+#'        association file. If `NULL` or if the specified file does
+#'        not exist, an empty association table is initialized.
 #' @param err `numeric(1)` m/z tolerance used for the initial alignment.
 #' @param t.ini `numeric(1)` Number of neighboring peaks used for alignment.
 #' @param lc.err `numeric(1)` Retention-time alignment tolerance.
@@ -26,13 +29,32 @@
 #'        experiment to align with. If `NULL` and the database does not contain
 #'        a `spectrum_type` column, all spectra are used.
 #'        
-#' @return A `data.frame` containing the aligned compound IDs and database names.
+#' @return A `data.frame` containing existing and newly identified compound
+#'   associations with the following columns:
+#' - `ref_compound_accession`: Reference compound accession.
+#' - `ref_experiment_accession`: Reference experiment accession.
+#' - `ref_instrument`: Reference instrument.
+#' - `ref_mode`: Reference ionization mode.
+#' - `target_compound_accession`: Target compound accession.
+#' - `target_experiment_accession`: Target experiment accession.
+#' - `target_instrument`: Target instrument.
+#' - `target_mode`: Target ionization mode.
+#'
+#' Associations are based on persistent accession numbers rather than
+#' database-specific identifiers or filenames. They remain valid after
+#' database merging or renaming, provided that accession numbers are
+#' preserved.
+#'
+#' New associations are added only if the corresponding combination of
+#' reference and target compound and experiment accessions is not already
+#' present in the association table.
+#' 
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbGetQuery
 #' @importFrom RSQLite SQLite
 #' @importFrom utils read.table write.table
 #'
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #'
 #' @export
 Aligning_Exp_SQL <- function(
@@ -65,54 +87,9 @@ Aligning_Exp_SQL <- function(
   
   
   # Load / initialize Assoc
-  if (is.character(Assoc)) {
-    
-    assoc_file <- Assoc
-    
-    if (file.exists(Assoc)) {
-      
-      Assoc_df <- utils::read.table(
-        Assoc,
-        header = TRUE,
-        sep = "\t",
-        stringsAsFactors = FALSE
-      )
-      
-    } else {
-      
-      warning(
-        "File ",
-        assoc_file,
-        " not found. A new association table will be created."
-      )
-      
-      Assoc_df <- data.frame(
-        ref_compid = integer(0),
-        target_compid = integer(0),
-        ref_database = character(0),
-        target_database = character(0),
-        stringsAsFactors = FALSE
-      )
-    }
-    
-  } else if (is.data.frame(Assoc)) {
-    
-    Assoc_df <- Assoc
-    assoc_file <- NULL
-    
-  } else {
-    
-    Assoc_df <- data.frame(
-      ref_compid = integer(0),
-      target_compid = integer(0),
-      ref_database = character(0),
-      target_database = character(0),
-      stringsAsFactors = FALSE
-    )
-    
-    assoc_file <- NULL
-  }
-  
+  assoc <- load_assoc(Assoc)
+  Assoc_df <- assoc$Assoc_df
+  assoc_file <- assoc$assoc_file
   
   # Database connection
   con <- DBI::dbConnect(
@@ -216,14 +193,14 @@ Aligning_Exp_SQL <- function(
   # Check experiments
   experiments <- DBI::dbGetQuery(
     con,
-    sprintf(
-      "
-      SELECT expid, mode
-      FROM experiment
-      WHERE expid IN (%d, %d)
-      ",
-      ref_expnr,
-      target_expnr
+    "
+  SELECT expid, mode
+  FROM experiment
+  WHERE expid IN (?, ?)
+  ",
+    params = list(
+      as.character(ref_expnr),
+      as.character(target_expnr)
     )
   )
   
@@ -350,8 +327,7 @@ Aligning_Exp_SQL <- function(
     target_expnr = target_expnr,
     rg = rg,
     lc.err = lc.err,
-    err = err,
-    db_path = db_path
+    err = err
   )
   
   

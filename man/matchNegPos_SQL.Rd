@@ -9,10 +9,15 @@ matchNegPos_SQL(
   LCal,
   FTn_con,
   FTp_con,
+  FTn_expnr,
+  FTp_expnr,
   polarity_ftn = 0,
   polarity_ftp = 1,
-  minIon = 0.2,
-  tol = 0.01
+  minPeaks = 0.2,
+  tol = 0.01,
+  spectrum_type_FTn = NULL,
+  spectrum_type_FTp = NULL,
+  fragment_resolution = c("unit", "high")
 )
 }
 \arguments{
@@ -29,6 +34,10 @@ A \verb{DBI connection} object to the SQLite database to align with.}
 \item{polarity_ftp}{\code{Integer (0/1)} Polarity of positive FTMS or QTOF experiment.}
 
 \item{minPeaks}{\code{Numeric(1)} Minimum matching ratio (default 0.2).}
+
+\item{fragment_resolution}{Character specifying fragment mass
+resolution: \code{"unit"} for nominal fragment masses or \code{"high"}
+for accurate fragment masses. Defaults to \code{"unit"}.}
 }
 \value{
 Filtered \code{LCal} with MS2-supported neg–pos pairs.

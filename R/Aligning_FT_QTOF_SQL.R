@@ -37,8 +37,10 @@
 #' @param QTOF_expnr `numeric(1)` the QTOF experiment to align with the previous
 #'        FTMS experiment.
 #'
-#' @param Assoc `character(1)` the file that contains some previous alignment
-#'        results done by the user. If `NULL` we create it in the function.
+#' @param Assoc `NULL`, a `data.frame` containing previously established
+#'        compound associations, or the path to a tab-delimited
+#'        association file. If `NULL` or if the specified file does
+#'        not exist, an empty association table is initialized.
 #'
 #' @param err `numeric(1)` is the m/z tolerance window used to decide which QTOF
 #'        peaks are potential isomeric matches for a given FT peak.
@@ -72,13 +74,25 @@
 #'        spectra. If `NULL` and the database does not contain a `spectrum_type`
 #'        column, all spectra are used.
 #'
-#' @return A `data.frame` containing the matched FT–QTOF compounds with columns:
-#' - `ref_compid`: FTMS compound ID
-#' - `target_compid`: QTOF compound ID
-#' - `ref_database`: filename of the FTMS database
-#' - `target_database`: filename of the QTOF database.
-#' This table is updated with new associations found by the alignment procedure.
+#' @return A `data.frame` containing existing and newly identified compound
+#'   associations with the following columns:
+#' - `ref_compound_accession`: Reference compound accession.
+#' - `ref_experiment_accession`: Reference experiment accession.
+#' - `ref_instrument`: Reference instrument.
+#' - `ref_mode`: Reference ionization mode.
+#' - `target_compound_accession`: Target compound accession.
+#' - `target_experiment_accession`: Target experiment accession.
+#' - `target_instrument`: Target instrument.
+#' - `target_mode`: Target ionization mode.
 #'
+#' Associations are based on persistent accession numbers rather than
+#' database-specific identifiers or filenames. They remain valid after
+#' database merging or renaming, provided that accession numbers are
+#' preserved.
+#'
+#' New associations are added only if the corresponding combination of
+#' reference and target compound and experiment accessions is not already
+#' present in the association table.
 #'
 #' @importFrom DBI dbGetQuery
 #'
@@ -92,7 +106,7 @@
 #'
 #' @importFrom utils write.table
 #'
-#' @author Ahlam Mentag
+#' @author Rebecca Dauwe, Ahlam Mentag
 #'
 #' @export
 Aligning_FT_QTOF_SQL <- function(
@@ -124,54 +138,9 @@ Aligning_FT_QTOF_SQL <- function(
   
   
   # Load / initialize Assoc
-  if (is.character(Assoc)) {
-    
-    assoc_file <- Assoc
-    
-    if (file.exists(Assoc)) {
-      
-      Assoc_df <- utils::read.table(
-        Assoc,
-        header = TRUE,
-        sep = "\t",
-        stringsAsFactors = FALSE
-      )
-      
-    } else {
-      
-      warning(
-        "File ",
-        assoc_file,
-        " not found. Proceeding without."
-      )
-      
-      Assoc_df <- data.frame(
-        ref_compid = integer(0),
-        target_compid = integer(0),
-        ref_database = character(0),
-        target_database = character(0),
-        stringsAsFactors = FALSE
-      )
-    }
-    
-  } else if (is.data.frame(Assoc)) {
-    
-    Assoc_df <- Assoc
-    assoc_file <- NULL
-    
-  } else {
-    
-    Assoc_df <- data.frame(
-      ref_compid = integer(0),
-      target_compid = integer(0),
-      ref_database = character(0),
-      target_database = character(0),
-      stringsAsFactors = FALSE
-    )
-    
-    assoc_file <- NULL
-  }
-  
+  assoc <- load_assoc(Assoc)
+  Assoc_df <- assoc$Assoc_df
+  assoc_file <- assoc$assoc_file
   
   # Database connections
   FT_con <- DBI::dbConnect(
@@ -450,8 +419,6 @@ Aligning_FT_QTOF_SQL <- function(
     minIon = minIon,
     polarity_ft = polarity_ft,
     polarity_qtof = polarity_qtof,
-    FT_path = FT_path,
-    QTOF_path = QTOF_path,
     spectrum_type_FT = spectrum_type_FT,
     spectrum_type_QTOF = spectrum_type_QTOF
   )
