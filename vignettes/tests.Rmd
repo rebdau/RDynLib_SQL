@@ -1,0 +1,290 @@
+---
+title: "Untitled"
+output: html_document
+date: "2026-12-03"
+runtime: shiny
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+This R Markdown document is made interactive using Shiny. Unlike the more traditional workflow of creating static reports, you can now create documents that allow your readers to change the assumptions underlying your analysis and see the results immediately. 
+
+To learn more, see [Interactive Documents](http://rmarkdown.rstudio.com/authoring_shiny.html).
+
+## Inputs and Outputs
+
+You can embed Shiny inputs and outputs in your document. Outputs are automatically updated whenever inputs change.  This demonstrates how a standard R plot can be made interactive by wrapping it in the Shiny `renderPlot` function. The `selectInput` and `sliderInput` functions create the input widgets used to drive the plot.
+
+```{r eruptions, echo=FALSE}
+data_dir <- here::here("data")
+zenodo_dir <- file.path(data_dir, "zenodo")
+
+ftneg_path   <- file.path(zenodo_dir, "DYL_FLAX_herba_FTMSneg.sqlite")
+ftpos_path   <- file.path(zenodo_dir, "DyLib_FTMS_pos.sqlite")
+qtofneg_path <- file.path(zenodo_dir, "DYL_FLAX_QTOFneg.sqlite")
+qtofpos_path <- file.path(zenodo_dir, "DyLib_QTOF_pos.sqlite")
+
+maize_ftneg   <- file.path(zenodo_dir, "maize_ftneg.sqlite")
+maize_ftpos   <- file.path(zenodo_dir, "maize_ftpos.sqlite")
+maize_qtofneg <- file.path(zenodo_dir, "maize_qtofneg.sqlite")
+flax_ftneg    <- file.path(zenodo_dir, "flax_ftneg.sqlite")
+flax_qtofneg  <- file.path(zenodo_dir, "flax_qtofneg.sqlite")
+hdg_ftneg     <- file.path(zenodo_dir, "hdg_ftneg.sqlite")
+```
+
+## Embedded Application
+
+It's also possible to embed an entire Shiny application within an R Markdown document using the `shinyAppDir` function. This example embeds a Shiny application located in another directory:
+
+```{r tabsets, echo=FALSE}
+db_paths <- c(
+  ftneg_path, ftpos_path, qtofneg_path, qtofpos_path,
+  maize_ftneg, maize_ftpos, maize_qtofneg,
+  flax_ftneg, flax_qtofneg, hdg_ftneg
+)
+
+results <- data.frame(
+  database = basename(db_paths),
+  result = vapply(db_paths, function(path) {
+    tryCatch({
+      if (add_annotation_status_SQL(path)) {
+        "Column added and initialized"
+      } else {
+        "Column already exists"
+      }
+    }, error = function(e) {
+      paste("Error:", conditionMessage(e))
+    })
+  }, character(1), USE.NAMES = FALSE)
+)
+
+print(results, row.names = FALSE)
+```
+
+```{r}
+add_annotation_status_SQL(qtofneg_path)
+```
+
+
+```{r}
+con_ftneg   <- connect_dynlib(ftneg_path)
+con_ftpos   <- connect_dynlib(ftpos_path)
+con_qtofneg <- connect_dynlib(qtofneg_path)
+con_mftneg  <- connect_dynlib(maize_ftneg)
+con_mftpos  <- connect_dynlib(maize_ftpos)
+con_mqtneg  <- connect_dynlib(maize_qtofneg)
+con_fft     <- connect_dynlib(flax_ftneg)
+con_fqt     <- connect_dynlib(flax_qtofneg)
+con_hdgft   <- connect_dynlib(hdg_ftneg)
+```
+
+```{r}
+dbGetQuery(con_ftpos, "Select * from ms_compound LIMIT 5")
+```
+```{r}
+dbGetQuery(con_qtofneg, "Select * from ms_compound LIMIT 5")
+```
+
+```{r}
+dbListTables(con_qtofneg)
+```
+```{r}
+dbListTables(con_ftpos)
+```
+```{r}
+connections <- list(
+  ftneg     = con_ftneg,
+  ftpos     = con_ftpos,
+  qtofneg   = con_qtofneg,
+  maize_ftneg   = con_mftneg,
+  maize_ftpos   = con_mftpos,
+  maize_qtofneg = con_mqtneg,
+  flax_ftneg    = con_fft,
+  flax_qtofneg  = con_fqt,
+  hdg_ftneg     = con_hdgft
+)
+
+renames <- c(gnps_add = "gnps", compound_add = "cspp")
+
+results <- lapply(names(connections), function(database) {
+  con <- connections[[database]]
+
+  tryCatch(
+    DBI::dbWithTransaction(con, {
+      tables <- tolower(DBI::dbListTables(con))
+
+      status <- vapply(names(renames), function(old) {
+        new <- renames[[old]]
+
+        if (old %in% tables && new %in% tables) {
+          stop("Both ", old, " and ", new, " already exist.")
+        }
+        if (new %in% tables) return("Already renamed")
+        if (!old %in% tables) return("Source table absent")
+
+        DBI::dbExecute(con, paste(
+          "ALTER TABLE",
+          DBI::dbQuoteIdentifier(con, old),
+          "RENAME TO",
+          DBI::dbQuoteIdentifier(con, new)
+        ))
+        "Renamed"
+      }, character(1))
+
+      data.frame(database, old_table = names(renames),
+                 new_table = unname(renames), status = unname(status))
+    }),
+    error = function(e) {
+      data.frame(database, old_table = names(renames),
+                 new_table = unname(renames),
+                 status = paste("Rolled back:", conditionMessage(e)))
+    }
+  )
+})
+
+print(do.call(rbind, results), row.names = FALSE)
+```
+```{r}
+dbListTables(con_qtofneg)
+```
+
+
+```{r}
+dbListTables(con_ftpos)
+```
+```{r}
+results <- migrate_dynlib_constraints(
+    paths = c(
+        ftneg_path, ftpos_path, qtofneg_path, qtofpos_path,
+        maize_ftneg, maize_ftpos, maize_qtofneg,
+        flax_ftneg, flax_qtofneg, hdg_ftneg
+    ),
+    output_dir = file.path(data_dir, "with_constraints")
+)
+
+print(results, row.names = FALSE)
+```
+
+```{r}
+DBI::dbGetQuery(con_fft, "PRAGMA table_info(ms_compound)")
+```
+
+```{r}
+
+results <- migrate_dynlib_constraints(
+    paths = c(
+        ftneg_path, ftpos_path, qtofneg_path, qtofpos_path,
+        maize_ftneg, maize_ftpos, maize_qtofneg,
+        flax_ftneg, flax_qtofneg, hdg_ftneg
+    ),
+    output_dir = file.path(data_dir, "with_constraints")
+)
+
+print(results, row.names = FALSE)
+```
+```{r}
+
+# Confirm that R loaded the corrected function before retrying.
+code <- paste(deparse(body(migrate_dynlib_constraints)), collapse = "\n")
+stopifnot(
+    grepl('dbExecute(source, paste("VACUUM INTO"', code, fixed = TRUE),
+    grepl('expected == "Synonym" && length(missing)', code, fixed = TRUE)
+)
+
+retry <- migrate_dynlib_constraints(
+    paths = c(ftpos_path, qtofpos_path, maize_ftpos),
+    output_dir = file.path(data_dir, "with_constraints")
+)
+print(retry, row.names = FALSE)
+```
+```{r}
+flax_ftneg_test    <- "C:/Users/ament/Desktop/Github/RDynLib_SQL/data/with_constraints/zenodo/flax_ftneg.sqlite"
+con_fft_test     <- connect_dynlib(flax_ftneg_test)
+dbGetQuery(con_fft_test, "Select count(*) from ms_compound")
+```
+```{r}
+t    <- "C:/Users/ament/Desktop/Github/RDynLib_SQL/data/with_constraints/zenodo/DYL_FLAX_herba_FTMSneg.sqlite"
+con_t     <- connect_dynlib(t)
+dbGetQuery(con_t, "Select count(*) from ms_compound")
+```
+
+```{r}
+dbGetQuery(con_ftneg, "Select count(*) from ms_compound")
+```
+
+```{r}
+DBI::dbGetQuery(con_t, "PRAGMA table_info(ms_compound)")
+```
+
+```{r}
+pt <- "C:/Users/ament/Desktop/Github/RDynLib_SQL/data/DyLib_FTMS_neg_or.sqlite"
+CompDb(pt)
+```
+
+```{r}
+
+ftneg_path   <- file.path(zenodo_dir, "DYL_FLAX_herba_FTMSneg.sqlite")
+ftpos_path   <- file.path(zenodo_dir, "DyLib_FTMS_pos.sqlite")
+qtofneg_path <- file.path(zenodo_dir, "DYL_FLAX_QTOFneg.sqlite")
+qtofpos_path <- file.path(zenodo_dir, "DyLib_QTOF_pos.sqlite")
+
+database_sources <- c(
+  flax_ftneg    = "DynLib FTMS neg",
+  flax_qtofneg  = "DynLib FTMS neg",
+  hdg_ftneg     = "DynLib FTMS neg",
+  maize_ftneg   = "DynLib FTMS neg",
+  maize_ftpos   = "DynLib FTMS neg",
+  ftneg         = "DynLib FTMS neg",
+  ftpos         = "DynLib FTMS neg",
+  qtofneg       = "DynLib QTOF neg",
+  maize_qtofneg = "DynLib QTOF neg"
+)
+
+database_sources <- c(
+  ftneg_path    = "DynLib FTMS neg",
+  ftpos_path  = "DynLib FTMS neg",
+  hdg_ftneg     = "DynLib FTMS neg",
+  maize_ftneg   = "DynLib FTMS neg",
+  maize_ftpos   = "DynLib FTMS neg",
+  ftneg         = "DynLib FTMS neg",
+  ftpos         = "DynLib FTMS neg",
+  qtofneg       = "DynLib QTOF neg",
+  maize_qtofneg = "DynLib QTOF neg"
+)
+
+stopifnot(setequal(names(connections), names(database_sources)))
+
+verified <- lapply(names(database_sources), function(database) {
+  con <- connections[[database]]
+  source <- database_sources[[database]]
+
+  DBI::dbWithTransaction(con, {
+    DBI::dbExecute(
+      con,
+      "DELETE FROM metadata WHERE lower(trim(name)) = 'source'"
+    )
+
+    DBI::dbExecute(
+      con,
+      "INSERT INTO metadata (name, value) VALUES ('source', ?)",
+      params = list(source)
+    )
+
+    stored <- DBI::dbGetQuery(
+      con,
+      "SELECT value FROM metadata WHERE lower(trim(name)) = 'source'"
+    )
+
+    if (nrow(stored) != 1L || !identical(stored$value[[1L]], source)) {
+      stop("Source verification failed for ", database)
+    }
+
+    data.frame(database = database, source = stored$value)
+  })
+})
+
+print(do.call(rbind, verified), row.names = FALSE)
+```
+

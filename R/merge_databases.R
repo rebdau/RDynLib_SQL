@@ -30,6 +30,10 @@
 #'   (`rtime` and `retention_time`) from `add_db` are converted from
 #'   seconds to minutes by dividing them by 60. Default is `FALSE`.
 #'
+#' @param database_name Optional name for the merged database. By default,
+#'   keep the name in `main_db`'s metadata `source` row. Supply a name if
+#'   the main database has no usable source or has several distinct sources.
+#'
 #' @return No value is returned. The merged SQLite database is written
 #'   to `output_db`, and progress messages are printed during execution.
 #'
@@ -44,7 +48,8 @@ merge_databases <- function(
     main_db,
     add_db,
     output_db,
-    convert_add_rt = FALSE
+    convert_add_rt = FALSE,
+    database_name = NULL
 ) {
   
   
@@ -58,6 +63,34 @@ merge_databases <- function(
   if (output_path %in% input_paths) {
     stop("The output database must be separate from both inputs.")
   }
+  
+  con_main <- DBI::dbConnect(RSQLite::SQLite(), main_db)
+  on.exit(DBI::dbDisconnect(con_main), add = TRUE)
+  
+  if (is.null(database_name)) {
+    if (!DBI::dbExistsTable(con_main, "metadata") ||
+        !all(c("name", "value") %in% DBI::dbListFields(con_main, "metadata"))) {
+      stop("The main database has no usable metadata. Supply database_name.")
+    }
+    sources <- DBI::dbGetQuery(con_main, "
+      SELECT value FROM metadata WHERE lower(trim(name)) = 'source'
+    ")$value
+    sources <- unique(trimws(as.character(sources)))
+    sources <- sources[!is.na(sources) & !toupper(sources) %in% c("", "NULL", "NA", "N/A")]
+    if (length(sources) != 1L) {
+      stop("The main database must have one distinct source name. Supply database_name.")
+    }
+    database_name <- sources[[1L]]
+  }
+  
+  if (!is.character(database_name) || length(database_name) != 1L ||
+      is.na(database_name) || toupper(trimws(database_name)) %in% c("", "NULL", "NA", "N/A")) {
+    stop("Supply a non-empty database_name.")
+  }
+  database_name <- trimws(database_name)
+  
+  con_add <- DBI::dbConnect(RSQLite::SQLite(), add_db)
+  on.exit(DBI::dbDisconnect(con_add), add = TRUE)
   
   if (file.exists(output_db)) {
     
@@ -79,35 +112,8 @@ merge_databases <- function(
     }
   }
   
-  
-  
-  
-  con_main <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    main_db
-  )
-  
-  con_add <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    add_db
-  )
-  
-  con_out <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    output_db
-  )
-  
-  
-  on.exit({
-    
-    try(DBI::dbDisconnect(con_main), silent = TRUE)
-    try(DBI::dbDisconnect(con_add),  silent = TRUE)
-    try(DBI::dbDisconnect(con_out),  silent = TRUE)
-    
-  }, add = TRUE)
-  
-  
-  
+  con_out <- DBI::dbConnect(RSQLite::SQLite(), output_db)
+  on.exit(DBI::dbDisconnect(con_out), add = TRUE)
   
   tables_main <- setdiff(
     DBI::dbListTables(con_main),
@@ -963,6 +969,15 @@ merge_databases <- function(
       ))
     }
   }
+  
+  # The source identifies the merged output. Retain the other metadata rows.
+  DBI::dbExecute(con_out, "CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT)")
+  DBI::dbExecute(con_out, "DELETE FROM metadata WHERE lower(trim(name)) = 'source'")
+  DBI::dbExecute(
+    con_out,
+    "INSERT INTO metadata (name, value) VALUES ('source', ?)",
+    params = list(database_name)
+  )
   
   violations <- DBI::dbGetQuery(con_out, "PRAGMA foreign_key_check")
   if (nrow(violations)) {
