@@ -1,61 +1,109 @@
-#' @title Align two experiments from the same SQL database
+#' Align two LC-MS experiments within a DynLib database
 #'
-#' @description
-#' Aligns two experiments with the same polarity stored in the same DynLib
-#' SQLite database using m/z, MS2 similarity, and retention-time regression.
+#' Aligns compounds from two LC-MS experiments stored in the same
+#' DynLib SQLite database and acquired in the same ionization mode.
+#' Compound associations are established using precursor masses,
+#' retention times and MS2 spectral similarity.
 #'
-#' @param db_path `character(1)` Path to the SQLite database.
-#' @param ref_expnr `numeric(1)` Reference experiment ID.
-#' @param target_expnr `numeric(1)` Target experiment ID.
-#' @param Assoc `NULL`, a `data.frame` containing previously established
-#'        compound associations, or the path to a tab-delimited
-#'        association file. If `NULL` or if the specified file does
-#'        not exist, an empty association table is initialized.
-#' @param err `numeric(1)` m/z tolerance used for the initial alignment.
-#' @param t.ini `numeric(1)` Number of neighboring peaks used for alignment.
-#' @param lc.err `numeric(1)` Retention-time alignment tolerance.
-#' @param rng `numeric(1)` Number of standard deviations used to remove outliers.
-#' @param thr1 `numeric(1)` Minimum fraction of matching MS2 ions.
-#' @param thr2 `numeric(1)` Minimum MS2 dot-product similarity.
-#' @param IntThres `numeric(1)` Minimum MS2 peak intensity.
-#' @param startpoint `numeric(1)` Minimum retention time for piecewise regression.
-#' @param tol `numeric(1)` m/z tolerance for matching MS2 fragment ions.
-#' @param save_assoc `logical(1)` Whether to save the associations to `Assoc`.
-#' @param spectrum_type_ref `character(1)` Spectrum type to use for the experiment
-#'        to align. If `NULL` and the database does not contain a `spectrum_type`
-#'        column, all spectra are used.
+#' @details
+#' The alignment procedure consists of five main steps:
 #'
-#' @param spectrum_type_target `character(1)` Spectrum type to use for the 
-#'        experiment to align with. If `NULL` and the database does not contain
-#'        a `spectrum_type` column, all spectra are used.
-#'        
-#' @return A `data.frame` containing existing and newly identified compound
-#'   associations with the following columns:
-#' - `ref_compound_accession`: Reference compound accession.
-#' - `ref_experiment_accession`: Reference experiment accession.
-#' - `ref_instrument`: Reference instrument.
-#' - `ref_mode`: Reference ionization mode.
-#' - `target_compound_accession`: Target compound accession.
-#' - `target_experiment_accession`: Target experiment accession.
-#' - `target_instrument`: Target instrument.
-#' - `target_mode`: Target ionization mode.
+#' 1. Initial local alignment based on precursor mass agreement
+#'    and local retention-time differences.
+#' 2. Spectral filtering of candidate compound pairs based on
+#'    the proportion of matched reference fragment ions and
+#'    the cosine similarity of matched fragment intensities.
+#' 3. Removal of retention-time outliers.
+#' 4. Robust piecewise linear regression to model retention-time
+#'    differences between experiments.
+#' 5. Final compound association based on precursor mass agreement,
+#'    predicted retention time and MS2 spectral similarity.
 #'
-#' Associations are based on persistent accession numbers rather than
-#' database-specific identifiers or filenames. They remain valid after
-#' database merging or renaming, provided that accession numbers are
-#' preserved.
+#' Both experiments must have the same ionization mode.
+#' No precursor or fragment mass shift is applied.
 #'
-#' New associations are added only if the corresponding combination of
-#' reference and target compound and experiment accessions is not already
-#' present in the association table.
-#' 
+#' Only fragment ions satisfying the minimum intensity threshold
+#' are considered for spectral comparison. The matching ratio
+#' corresponds to the fraction of reference fragment ions matched
+#' in the target spectrum. Cosine similarity is calculated using
+#' the intensities of matched fragment ions only. At least two
+#' matched fragment ions are required.
+#'
+#' The same spectral matching criteria are applied before
+#' retention-time regression and during final compound association.
+#'
+#' When several target candidates satisfy all matching criteria,
+#' candidates are ranked by increasing retention-time prediction
+#' error, decreasing cosine similarity, decreasing fragment
+#' matching ratio and increasing precursor mass error.
+#'
+#' At most one target compound is selected per reference compound
+#' during each alignment run. However, several reference compounds
+#' may be associated with the same target compound.
+#'
+#' Associations are stored using persistent compound and experiment
+#' accessions rather than database-specific identifiers.
+#' Existing associations are preserved and identical association
+#' keys are not added again. Repeated alignment with different
+#' parameters may therefore accumulate alternative associations.
+#'
+#' @param db_path Character(1). Path to the DynLib SQLite database.
+#' @param ref_expnr Identifier of the reference experiment.
+#' @param target_expnr Identifier of the target experiment.
+#' @param Assoc NULL, an existing association data frame, or a
+#'   path to a tab-delimited association file. If NULL, a new
+#'   association table is initialized.
+#' @param err Numeric(1). Absolute precursor mass tolerance in Da.
+#'   Default is 0.01.
+#' @param t.ini Integer(1). Number of compounds considered in
+#'   the local alignment window. Default is 5.
+#' @param lc.err Numeric(1). Maximum absolute retention-time
+#'   prediction error for final compound association, in minutes.
+#'   Default is 1.
+#' @param rng Numeric(1). Parameter controlling retention-time
+#'   outlier removal. Default is 2.
+#' @param thr1 Numeric(1). Minimum fraction of reference fragment
+#'   ions matched in the target spectrum, between 0 and 1.
+#'   Default is 1.
+#' @param thr2 Numeric(1). Minimum cosine similarity of matched
+#'   fragment intensities, between 0 and 1.
+#'   Default is 0.9.
+#' @param IntThres Numeric(1). Minimum fragment ion intensity
+#'   for spectral comparison. Default is 100.
+#' @param startpoint Numeric(1). Parameter controlling the
+#'   breakpoint search during piecewise retention-time regression.
+#'   Default is 1.
+#' @param tol Numeric(1). Absolute fragment mass matching
+#'   tolerance in Da. Default is 0.01.
+#' @param save_assoc Logical(1). Whether to save the resulting
+#'   association table to disk. Saving is performed only when
+#'   Assoc is supplied as a file path. Default is FALSE.
+#' @param spectrum_type_ref Character(1) or NULL. Spectrum type
+#'   used for the reference experiment.
+#' @param spectrum_type_target Character(1) or NULL. Spectrum type
+#'   used for the target experiment.
+#'
+#' @return A data frame containing the following columns:
+#' \describe{
+#'   \item{ref_compound_accession}{Reference compound accession.}
+#'   \item{ref_experiment_accession}{Reference experiment accession.}
+#'   \item{ref_instrument}{Reference instrument type.}
+#'   \item{ref_mode}{Reference ionization mode.}
+#'   \item{target_compound_accession}{Target compound accession.}
+#'   \item{target_experiment_accession}{Target experiment accession.}
+#'   \item{target_instrument}{Target instrument type.}
+#'   \item{target_mode}{Target ionization mode.}
+#' }
+#'
+#' @seealso [Aligning_FT_QTOF_SQL()], [Aligning_FTn_FTp_SQL()],
+#'   [Aligning_General_SQL()], [match_FTexp_SQL()],
+#'   [FillAssocExp_SQL()]
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbGetQuery
 #' @importFrom RSQLite SQLite
-#' @importFrom utils read.table write.table
+#' @importFrom utils write.table
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
-#'
 #' @export
 Aligning_Exp_SQL <- function(
     db_path,
@@ -327,9 +375,14 @@ Aligning_Exp_SQL <- function(
     target_expnr = target_expnr,
     rg = rg,
     lc.err = lc.err,
-    err = err
+    err = err,
+    thr1 = thr1,
+    thr2 = thr2,
+    IntThres = IntThres,
+    tol = tol,
+    spectrum_type_ref = spectrum_type_ref,
+    spectrum_type_target = spectrum_type_target
   )
-  
   
   # Save association file
   if (save_assoc && !is.null(assoc_file)) {

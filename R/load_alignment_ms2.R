@@ -1,19 +1,25 @@
-#' Load MS2 fragment ions for an alignment experiment
+#' Load MS2 fragment data for experiment alignment
 #'
-#' @param con A DBI connection to a DynLib database.
+#' @param con A DBI connection to a SQLite database.
 #' @param expnr Experiment identifier.
-#' @param polarity Integer specifying spectral polarity (0 or 1).
-#' @param spectrum_type Character specifying the spectrum type.
-#'   May be NULL for databases without a spectrum_type column.
+#' @param polarity Ionization mode: 0 for negative and 1 for positive.
+#' @param spectrum_type Spectrum type to retrieve.
+#' @param include_intensity Logical. Whether to return fragment
+#'   intensities in addition to fragment masses.
+#' @param IntThres Minimum fragment intensity when
+#'   include_intensity is TRUE.
 #'
-#' @return A named list of numeric vectors containing MS2 fragment
-#'   m/z values, indexed by compound_id.
+#' @return A list indexed by compound identifiers, containing
+#'   fragment m/z vectors or data frames with m/z and intensity.
+#'
 #' @noRd
 load_alignment_ms2 <- function(
     con,
     expnr,
     polarity,
-    spectrum_type = NULL
+    spectrum_type = NULL,
+    include_intensity = FALSE,
+    IntThres = 0
 ) {
   
   has_type <- "spectrum_type" %in%
@@ -26,19 +32,22 @@ load_alignment_ms2 <- function(
     )
   }
   
-  query <- "
-    SELECT
-      s.compound_id,
-      p.mz
-    FROM msms_spectrum s
-    JOIN msms_spectrum_peak p
-      USING(spectrum_id)
-    JOIN ms_compound c
-      USING(compound_id)
-    WHERE s.ms_level = ?
-      AND s.polarity = ?
-      AND c.expid = ?
-  "
+  # Select fragment data
+  columns <- if (include_intensity) {
+    "s.compound_id, p.mz, p.intensity"
+  } else {
+    "s.compound_id, p.mz"
+  }
+  
+  query <- paste0(
+    "SELECT ", columns, "
+     FROM msms_spectrum s
+     JOIN msms_spectrum_peak p USING(spectrum_id)
+     JOIN ms_compound c USING(compound_id)
+     WHERE s.ms_level = ?
+       AND s.polarity = ?
+       AND c.expid = ?"
+  )
   
   params <- list(
     2,
@@ -46,6 +55,7 @@ load_alignment_ms2 <- function(
     as.character(expnr)
   )
   
+  # Spectrum type filtering
   if (has_type) {
     
     query <- paste0(
@@ -53,10 +63,7 @@ load_alignment_ms2 <- function(
       " AND s.spectrum_type = ?"
     )
     
-    params <- c(
-      params,
-      list(spectrum_type)
-    )
+    params <- c(params, list(spectrum_type))
   }
   
   query <- paste0(
@@ -70,18 +77,33 @@ load_alignment_ms2 <- function(
     params = params
   )
   
-  # Remove missing or invalid fragment masses
+  # Remove invalid fragment masses
   peaks <- peaks[
     is.finite(peaks$mz),
     ,
     drop = FALSE
   ]
   
-  # Group fragment ions by compound
-  spectra <- split(
-    peaks$mz,
-    peaks$compound_id
-  )
+  # Return spectra with intensities
+  if (include_intensity) {
+    
+    peaks <- peaks[
+      is.finite(peaks$intensity) &
+        peaks$intensity >= IntThres,
+      ,
+      drop = FALSE
+    ]
+    
+    return(
+      split(
+        peaks[, c("mz", "intensity"), drop = FALSE],
+        peaks$compound_id
+      )
+    )
+  }
   
-  return(spectra)
+  # Return fragment mass vectors
+  return(
+    split(peaks$mz, peaks$compound_id)
+  )
 }

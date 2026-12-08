@@ -2,62 +2,115 @@
 % Please edit documentation in R/FillAssocExp_SQL.R
 \name{FillAssocExp_SQL}
 \alias{FillAssocExp_SQL}
-\title{Associate compounds between experiments in a DynLib database}
+\title{Establish final compound associations between aligned experiments}
 \usage{
-FillAssocExp_SQL(con, Assoc = NULL, ref_expnr, target_expnr, rg, lc.err, err)
+FillAssocExp_SQL(
+  con,
+  Assoc = NULL,
+  ref_expnr,
+  target_expnr,
+  rg,
+  lc.err,
+  err,
+  thr1 = 1,
+  thr2 = 0.9,
+  IntThres = 100,
+  tol = 0.01,
+  spectrum_type_ref = NULL,
+  spectrum_type_target = NULL
+)
 }
 \arguments{
-\item{con}{A DBI connection to the DynLib SQLite database containing the
-reference and target experiments.}
+\item{con}{A DBI connection to a DynLib SQLite database.}
 
-\item{Assoc}{An optional data frame containing existing compound
-associations. If \code{NULL}, a new association table is initialized.}
+\item{Assoc}{NULL, an existing association data frame, or a
+path to a tab-delimited association file.}
 
-\item{ref_expnr}{Integer. Experiment identifier (\code{expid}) of the reference
-experiment.}
+\item{ref_expnr}{Identifier of the reference experiment.}
 
-\item{target_expnr}{Integer. Experiment identifier (\code{expid}) of the target
-experiment.}
+\item{target_expnr}{Identifier of the target experiment.}
 
-\item{rg}{Numeric. Retention-time range parameter passed to
-\code{Find_pos_compound()}.}
+\item{rg}{Numeric vector of length six containing the
+coefficients and breakpoints of the piecewise retention-time
+regression model, as returned by RegressionPie_LCalign_SQL().}
 
-\item{lc.err}{Numeric. Retention-time tolerance used for matching compounds
-between experiments.}
+\item{lc.err}{Numeric(1). Maximum absolute retention-time
+prediction error, in minutes.}
 
-\item{err}{Numeric. Mass tolerance used for matching compounds between
-experiments.}
+\item{err}{Numeric(1). Absolute precursor mass tolerance in Da.}
+
+\item{thr1}{Numeric(1). Minimum fraction of reference fragment
+ions matched in the target spectrum, between 0 and 1.
+Default is 1.}
+
+\item{thr2}{Numeric(1). Minimum cosine similarity of matched
+fragment intensities, between 0 and 1.
+Default is 0.9.}
+
+\item{IntThres}{Numeric(1). Minimum fragment ion intensity
+for spectral comparison. Default is 100.}
+
+\item{tol}{Numeric(1). Absolute fragment mass matching
+tolerance in Da. Default is 0.01.}
+
+\item{spectrum_type_ref}{Character(1) or NULL. Spectrum type
+used for the reference experiment.}
+
+\item{spectrum_type_target}{Character(1) or NULL. Spectrum type
+used for the target experiment.}
 }
 \value{
-A \code{data.frame} containing existing and newly identified compound
-associations with the following columns:
-\itemize{
-\item \code{ref_compound_accession}: Reference compound accession.
-\item \code{ref_experiment_accession}: Reference experiment accession.
-\item \code{ref_instrument}: Reference instrument.
-\item \code{ref_mode}: Reference ionization mode.
-\item \code{target_compound_accession}: Target compound accession.
-\item \code{target_experiment_accession}: Target experiment accession.
-\item \code{target_instrument}: Target instrument.
-\item \code{target_mode}: Target ionization mode.
+A data frame containing existing and newly established
+associations, with the following columns:
+\describe{
+\item{ref_compound_accession}{Reference compound accession.}
+\item{ref_experiment_accession}{Reference experiment accession.}
+\item{ref_instrument}{Reference instrument type.}
+\item{ref_mode}{Reference ionization mode.}
+\item{target_compound_accession}{Target compound accession.}
+\item{target_experiment_accession}{Target experiment accession.}
+\item{target_instrument}{Target instrument type.}
+\item{target_mode}{Target ionization mode.}
 }
-
-Associations are based on persistent accession numbers rather than
-database-specific identifiers or filenames. They remain valid after
-database merging or renaming, provided that accession numbers are
-preserved.
-
-New associations are added only if the corresponding combination of
-reference and target compound and experiment accessions is not already
-present in the association table.
 }
 \description{
-Identifies and records associations between compounds from two experiments
-stored in the same DynLib SQL database. For each compound in the reference
-experiment, candidate compounds from the target experiment are searched
-based on measured mass and retention-time criteria using
-\code{Find_pos_compound()}. Retained associations are added to an association
-table together with the corresponding database information.
+Establishes compound associations between two experiments
+stored in the same DynLib SQLite database and acquired in the
+same ionization mode, using a previously fitted piecewise
+retention-time regression model.
+}
+\details{
+For each reference compound, candidate target compounds are
+identified based on precursor mass agreement and predicted
+retention time. No precursor mass shift is applied.
+
+Candidate MS2 spectra are compared using the fraction of
+matched reference fragment ions and the cosine similarity
+of matched fragment intensities. Only fragment ions satisfying
+the minimum intensity threshold are considered.
+At least two matched fragment ions are required.
+
+Candidates satisfying both spectral matching thresholds are
+ranked according to the following criteria, in order of priority:
+\enumerate{
+\item Smallest retention-time prediction error.
+\item Highest cosine similarity.
+\item Highest fragment matching ratio.
+\item Smallest precursor mass error.
+}
+
+The best candidate is selected for each reference compound.
+Several reference compounds may be associated with the same
+target compound.
+
+Associations are stored using persistent compound and experiment
+accessions. Existing associations are preserved. Duplicate
+associations are identified using the combination of reference
+and target compound and experiment accessions.
+}
+\seealso{
+\code{\link[=Aligning_Exp_SQL]{Aligning_Exp_SQL()}}, \code{\link[=match_FTexp_SQL]{match_FTexp_SQL()}},
+\code{\link[=RegressionPie_LCalign_SQL]{RegressionPie_LCalign_SQL()}}
 }
 \author{
 Rebecca Dauwe, Ahlam Mentag

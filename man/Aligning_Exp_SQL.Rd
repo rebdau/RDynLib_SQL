@@ -2,7 +2,7 @@
 % Please edit documentation in R/Aligning_Exp_SQL.R
 \name{Aligning_Exp_SQL}
 \alias{Aligning_Exp_SQL}
-\title{Align two experiments from the same SQL database}
+\title{Align two LC-MS experiments within a DynLib database}
 \usage{
 Aligning_Exp_SQL(
   db_path,
@@ -24,71 +24,123 @@ Aligning_Exp_SQL(
 )
 }
 \arguments{
-\item{db_path}{\code{character(1)} Path to the SQLite database.}
+\item{db_path}{Character(1). Path to the DynLib SQLite database.}
 
-\item{ref_expnr}{\code{numeric(1)} Reference experiment ID.}
+\item{ref_expnr}{Identifier of the reference experiment.}
 
-\item{target_expnr}{\code{numeric(1)} Target experiment ID.}
+\item{target_expnr}{Identifier of the target experiment.}
 
-\item{Assoc}{\code{NULL}, a \code{data.frame} containing previously established
-compound associations, or the path to a tab-delimited
-association file. If \code{NULL} or if the specified file does
-not exist, an empty association table is initialized.}
+\item{Assoc}{NULL, an existing association data frame, or a
+path to a tab-delimited association file. If NULL, a new
+association table is initialized.}
 
-\item{err}{\code{numeric(1)} m/z tolerance used for the initial alignment.}
+\item{err}{Numeric(1). Absolute precursor mass tolerance in Da.
+Default is 0.01.}
 
-\item{t.ini}{\code{numeric(1)} Number of neighboring peaks used for alignment.}
+\item{t.ini}{Integer(1). Number of compounds considered in
+the local alignment window. Default is 5.}
 
-\item{lc.err}{\code{numeric(1)} Retention-time alignment tolerance.}
+\item{lc.err}{Numeric(1). Maximum absolute retention-time
+prediction error for final compound association, in minutes.
+Default is 1.}
 
-\item{rng}{\code{numeric(1)} Number of standard deviations used to remove outliers.}
+\item{rng}{Numeric(1). Parameter controlling retention-time
+outlier removal. Default is 2.}
 
-\item{thr1}{\code{numeric(1)} Minimum fraction of matching MS2 ions.}
+\item{thr1}{Numeric(1). Minimum fraction of reference fragment
+ions matched in the target spectrum, between 0 and 1.
+Default is 1.}
 
-\item{thr2}{\code{numeric(1)} Minimum MS2 dot-product similarity.}
+\item{thr2}{Numeric(1). Minimum cosine similarity of matched
+fragment intensities, between 0 and 1.
+Default is 0.9.}
 
-\item{IntThres}{\code{numeric(1)} Minimum MS2 peak intensity.}
+\item{IntThres}{Numeric(1). Minimum fragment ion intensity
+for spectral comparison. Default is 100.}
 
-\item{startpoint}{\code{numeric(1)} Minimum retention time for piecewise regression.}
+\item{startpoint}{Numeric(1). Parameter controlling the
+breakpoint search during piecewise retention-time regression.
+Default is 1.}
 
-\item{tol}{\code{numeric(1)} m/z tolerance for matching MS2 fragment ions.}
+\item{tol}{Numeric(1). Absolute fragment mass matching
+tolerance in Da. Default is 0.01.}
 
-\item{save_assoc}{\code{logical(1)} Whether to save the associations to \code{Assoc}.}
+\item{save_assoc}{Logical(1). Whether to save the resulting
+association table to disk. Saving is performed only when
+Assoc is supplied as a file path. Default is FALSE.}
 
-\item{spectrum_type_ref}{\code{character(1)} Spectrum type to use for the experiment
-to align. If \code{NULL} and the database does not contain a \code{spectrum_type}
-column, all spectra are used.}
+\item{spectrum_type_ref}{Character(1) or NULL. Spectrum type
+used for the reference experiment.}
 
-\item{spectrum_type_target}{\code{character(1)} Spectrum type to use for the
-experiment to align with. If \code{NULL} and the database does not contain
-a \code{spectrum_type} column, all spectra are used.}
+\item{spectrum_type_target}{Character(1) or NULL. Spectrum type
+used for the target experiment.}
 }
 \value{
-A \code{data.frame} containing existing and newly identified compound
-associations with the following columns:
-\itemize{
-\item \code{ref_compound_accession}: Reference compound accession.
-\item \code{ref_experiment_accession}: Reference experiment accession.
-\item \code{ref_instrument}: Reference instrument.
-\item \code{ref_mode}: Reference ionization mode.
-\item \code{target_compound_accession}: Target compound accession.
-\item \code{target_experiment_accession}: Target experiment accession.
-\item \code{target_instrument}: Target instrument.
-\item \code{target_mode}: Target ionization mode.
+A data frame containing the following columns:
+\describe{
+\item{ref_compound_accession}{Reference compound accession.}
+\item{ref_experiment_accession}{Reference experiment accession.}
+\item{ref_instrument}{Reference instrument type.}
+\item{ref_mode}{Reference ionization mode.}
+\item{target_compound_accession}{Target compound accession.}
+\item{target_experiment_accession}{Target experiment accession.}
+\item{target_instrument}{Target instrument type.}
+\item{target_mode}{Target ionization mode.}
 }
-
-Associations are based on persistent accession numbers rather than
-database-specific identifiers or filenames. They remain valid after
-database merging or renaming, provided that accession numbers are
-preserved.
-
-New associations are added only if the corresponding combination of
-reference and target compound and experiment accessions is not already
-present in the association table.
 }
 \description{
-Aligns two experiments with the same polarity stored in the same DynLib
-SQLite database using m/z, MS2 similarity, and retention-time regression.
+Aligns compounds from two LC-MS experiments stored in the same
+DynLib SQLite database and acquired in the same ionization mode.
+Compound associations are established using precursor masses,
+retention times and MS2 spectral similarity.
+}
+\details{
+The alignment procedure consists of five main steps:
+\enumerate{
+\item Initial local alignment based on precursor mass agreement
+and local retention-time differences.
+\item Spectral filtering of candidate compound pairs based on
+the proportion of matched reference fragment ions and
+the cosine similarity of matched fragment intensities.
+\item Removal of retention-time outliers.
+\item Robust piecewise linear regression to model retention-time
+differences between experiments.
+\item Final compound association based on precursor mass agreement,
+predicted retention time and MS2 spectral similarity.
+}
+
+Both experiments must have the same ionization mode.
+No precursor or fragment mass shift is applied.
+
+Only fragment ions satisfying the minimum intensity threshold
+are considered for spectral comparison. The matching ratio
+corresponds to the fraction of reference fragment ions matched
+in the target spectrum. Cosine similarity is calculated using
+the intensities of matched fragment ions only. At least two
+matched fragment ions are required.
+
+The same spectral matching criteria are applied before
+retention-time regression and during final compound association.
+
+When several target candidates satisfy all matching criteria,
+candidates are ranked by increasing retention-time prediction
+error, decreasing cosine similarity, decreasing fragment
+matching ratio and increasing precursor mass error.
+
+At most one target compound is selected per reference compound
+during each alignment run. However, several reference compounds
+may be associated with the same target compound.
+
+Associations are stored using persistent compound and experiment
+accessions rather than database-specific identifiers.
+Existing associations are preserved and identical association
+keys are not added again. Repeated alignment with different
+parameters may therefore accumulate alternative associations.
+}
+\seealso{
+\code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}}, \code{\link[=Aligning_FTn_FTp_SQL]{Aligning_FTn_FTp_SQL()}},
+\code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}, \code{\link[=match_FTexp_SQL]{match_FTexp_SQL()}},
+\code{\link[=FillAssocExp_SQL]{FillAssocExp_SQL()}}
 }
 \author{
 Rebecca Dauwe, Ahlam Mentag
