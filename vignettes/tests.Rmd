@@ -80,6 +80,53 @@ con_fqt     <- connect_dynlib(flax_qtofneg)
 con_hdgft   <- connect_dynlib(hdg_ftneg)
 ```
 
+
+```{r}
+connections <- list(
+  ftneg         = con_ftneg,
+  ftpos         = con_ftpos,
+  qtofneg       = con_qtofneg,
+  maize_ftneg   = con_mftneg,
+  maize_ftpos   = con_mftpos,
+  maize_qtofneg = con_mqtneg,
+  flax_ftneg    = con_fft,
+  flax_qtofneg  = con_fqt,
+  hdg_ftneg     = con_hdgft
+)
+
+stopifnot(all(vapply(connections, DBI::dbIsValid, logical(1))))
+
+for (con in connections) {
+  DBI::dbExecute(con, "DROP TABLE IF EXISTS main.annotation_history")
+}
+
+data.frame(
+  database = names(connections),
+  history_exists = vapply(
+    connections, DBI::dbExistsTable, logical(1),
+    name = "annotation_history"
+  ),
+  row.names = NULL
+)
+```
+
+```{r}
+for (con in connections) {
+  DBI::dbWithTransaction(con, {
+    DBI::dbExecute(con, "DROP TABLE IF EXISTS main.cspp_unmatched_legacy")
+    DBI::dbExecute(con, "DROP TABLE IF EXISTS main.gnps_unmatched_legacy")
+  })
+}
+
+# Verify that neither legacy table remains in any database.
+legacy_tables <- c("cspp_unmatched_legacy", "gnps_unmatched_legacy")
+
+lapply(connections, function(con) {
+  intersect(legacy_tables, DBI::dbListTables(con))
+})
+```
+
+
 ```{r}
 dbGetQuery(con_ftpos, "Select * from ms_compound LIMIT 5")
 ```

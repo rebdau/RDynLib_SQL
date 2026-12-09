@@ -59,27 +59,15 @@ adding_Names_SQL <- function(
       !nzchar(trimws(spectrum_type))) {
     stop("spectrum_type must be a single non-empty character value.")
   }
-  
   if (!is.null(msLevel) && (length(msLevel) != 1L || is.na(msLevel))) {
     stop("msLevel must be a single MS level or NULL.")
   }
-  
   if (!is.logical(overwrite) || length(overwrite) != 1L || is.na(overwrite)) {
     stop("overwrite must be TRUE or FALSE.")
   }
   
-  required_tables <- c("ms_compound", "msms_spectrum")
-  missing_tables <- setdiff(required_tables, DBI::dbListTables(con_merged))
-  if (length(missing_tables)) {
-    stop("Missing tables: ", paste(missing_tables, collapse = ", "))
-  }
-  
-  if (!"annotation_status" %in% DBI::dbListFields(con_merged, "ms_compound")) {
-    stop("ms_compound.annotation_status is missing.")
-  }
-  
-  record_names <- function() {
-    DBI::dbExecute(con_merged, '
+  updated_count <- DBI::dbWithTransaction(con_merged, {
+    DBI::dbExecute(con_merged, "
       CREATE TABLE IF NOT EXISTS annotation_history (
         annotation_id INTEGER PRIMARY KEY AUTOINCREMENT, expid INTEGER,
         compound_id TEXT NOT NULL REFERENCES ms_compound(compound_id),
@@ -87,136 +75,78 @@ adding_Names_SQL <- function(
         annotation_type TEXT, previous_name TEXT, new_name TEXT,
         previous_status TEXT, new_status TEXT, source_database TEXT,
         source_experiment_accession TEXT, source_compound_accession TEXT,
-        description TEXT, "references" TEXT
+        description TEXT, \"references\" TEXT
       )
-    ')
+    ")
     
-    history_fields <- c(
-      "expid", "compound_id", "compound_accession", "date", "author",
-      "annotation_type", "previous_name", "new_name", "previous_status",
-      "new_status", "source_database", "source_experiment_accession",
-      "source_compound_accession", "description", "references"
+    provenance <- c(
+      source_database = "match_source_database",
+      source_experiment_accession = "match_source_experiment_accession",
+      source_compound_accession = "match_compound_accession"
     )
-    missing_fields <- setdiff(
-      history_fields, DBI::dbListFields(con_merged, "annotation_history")
-    )
-    if (length(missing_fields)) {
-      stop(
-        "Missing annotation_history columns: ",
-        paste(missing_fields, collapse = ", ")
+    for (col in setdiff(names(provenance),
+                        DBI::dbListFields(con_merged, "annotation_history"))) {
+      DBI::dbExecute(
+        con_merged,
+        sprintf("ALTER TABLE annotation_history ADD COLUMN %s TEXT", col)
       )
     }
+    spectrum_fields <- DBI::dbListFields(con_merged, "msms_spectrum")
+    source_columns <- ifelse(provenance %in% spectrum_fields,
+                             paste0("s.", provenance), "NULL")
+    source_select <- paste(source_columns, "AS", names(provenance), collapse = ", ")
     
-    candidates <- DBI::dbGetQuery(con_merged, "
+    candidates <- DBI::dbGetQuery(con_merged, paste0("
       SELECT c.compound_id, c.compound_accession, c.expid,
              c.name AS previous_name, c.annotation_status,
              s.spectrum_id, s.ms_level, s.spectrum_type,
              s.match_name, s.match_score, s.match_common,
              s.match_mslevel, s.match_spectrum_type, s.match_spectrum_id,
-             ref.compound_accession AS source_compound_accession,
-             ref.expid AS source_expid
+             ", source_select, "
       FROM ms_compound AS c
-      INNER JOIN msms_spectrum AS s ON c.compound_id = s.compound_id
-      LEFT JOIN ms_compound AS ref ON s.match_compound_id = ref.compound_id
+      JOIN msms_spectrum AS s ON c.compound_id = s.compound_id
       WHERE s.match_name IS NOT NULL
         AND s.match_common IS NOT NULL
         AND s.match_score IS NOT NULL
       ORDER BY c.compound_id, s.match_score DESC,
                s.match_common DESC, s.spectrum_id
-    ")
+    "))
     
-    if (!nrow(candidates)) return(0L)
-    
-    available_types <- unique(stats::na.omit(candidates$spectrum_type))
-    if (!spectrum_type %in% available_types) {
-      stop(
-        "Unknown spectrum_type '", spectrum_type, "'. Available types: ",
-        paste(available_types, collapse = ", ")
-      )
+    if (nrow(candidates) && !spectrum_type %in% candidates$spectrum_type) {
+      stop("Unknown spectrum_type: ", spectrum_type)
     }
-    
-    match_name <- trimws(candidates$match_name, whitespace = "[\\h\\v]")
+    candidates$match_name <- trimws(candidates$match_name, whitespace = "[\\h\\v]")
     eligible_status <- if (overwrite) c("missing", "provisional") else "missing"
-    
     keep <- candidates$spectrum_type %in% spectrum_type &
       candidates$annotation_status %in% eligible_status &
-      !is.na(match_name) &
-      !toupper(match_name) %in% c("", "NULL", "NA", "N/A")
+      !is.na(candidates$match_name) &
+      !toupper(candidates$match_name) %in% c("", "NULL", "NA", "N/A")
     
-    if (!is.null(msLevel)) {
-      keep <- keep & candidates$ms_level %in% msLevel
-    }
-    if (!is.null(compound_id)) {
-      keep <- keep & candidates$compound_id %in% compound_id
-    }
-    
-    candidates$match_name <- match_name
+    if (!is.null(msLevel)) keep <- keep & candidates$ms_level %in% msLevel
+    if (!is.null(compound_id)) keep <- keep & candidates$compound_id %in% compound_id
     candidates <- candidates[keep, , drop = FALSE]
     candidates <- candidates[!duplicated(candidates$compound_id), , drop = FALSE]
-    if (!nrow(candidates)) return(0L)
-    
-    # Resolve provenance for reference compounds found in this database.
-    local_source <- NA_character_
-    if (DBI::dbExistsTable(con_merged, "metadata") &&
-        all(c("name", "value") %in% DBI::dbListFields(con_merged, "metadata"))) {
-      sources <- DBI::dbGetQuery(con_merged, "
-        SELECT value FROM metadata WHERE lower(trim(name)) = 'source'
-      ")$value
-      sources <- unique(trimws(as.character(sources)))
-      sources <- sources[
-        !is.na(sources) & !toupper(sources) %in% c("", "NULL", "NA", "N/A")
-      ]
-      if (length(sources) == 1L) local_source <- sources[[1L]]
-    }
-    
-    experiments <- NULL
-    if (DBI::dbExistsTable(con_merged, "experiment") &&
-        all(c("expid", "experiment_accession") %in%
-            DBI::dbListFields(con_merged, "experiment"))) {
-      experiments <- DBI::dbGetQuery(con_merged, "
-        SELECT expid, experiment_accession FROM experiment
-      ")
-    }
     
     annotation_date <- format(Sys.Date(), "%d/%m/%Y")
     count <- 0L
-    
     for (i in seq_len(nrow(candidates))) {
       row <- candidates[i, , drop = FALSE]
-      new_name <- paste0(
-        "!", row$match_common, "!", row$match_score, "!", row$match_name
-      )
+      new_name <- paste0("!", row$match_common, "!", row$match_score, "!", row$match_name)
+      if (row$annotation_status == "provisional" &&
+          isTRUE(row$previous_name == new_name)) next
       
-      if (row$annotation_status == "provisional") {
-        if (isTRUE(row$previous_name == new_name)) next
-        
-        # Check the proposed name and reference accession for this recipient.
-        if (!is.na(row$source_compound_accession)) {
-          duplicate <- DBI::dbGetQuery(con_merged, "
-            SELECT 1
-            FROM annotation_history
-            WHERE compound_id = ?
-              AND source_compound_accession = ?
-              AND new_name = ?
-              AND annotation_type = 'spectral matching'
-            LIMIT 1
-          ", params = list(
-            row$compound_id, row$source_compound_accession, new_name
-          ))
-          if (nrow(duplicate)) next
-        }
-      }
-      
-      source_database <- NA_character_
-      source_experiment_accession <- NA_character_
-      if (!is.na(row$source_expid)) {
-        source_database <- local_source
-        if (!is.null(experiments)) {
-          j <- match(row$source_expid, experiments$expid)
-          if (!is.na(j)) {
-            source_experiment_accession <- experiments$experiment_accession[j]
-          }
-        }
+      source_values <- unname(as.list(row[, names(provenance), drop = FALSE]))
+      if (row$annotation_status == "provisional" && !is.na(row$source_compound_accession)) {
+        duplicate <- DBI::dbGetQuery(con_merged, "
+          SELECT 1 FROM annotation_history
+          WHERE compound_id = ? AND new_name = ?
+            AND annotation_type = 'spectral matching'
+            AND source_database IS ?
+            AND source_experiment_accession IS ?
+            AND source_compound_accession IS ?
+          LIMIT 1
+        ", params = c(list(row$compound_id, new_name), source_values))
+        if (nrow(duplicate)) next
       }
       
       description <- as.character(jsonlite::toJSON(
@@ -235,45 +165,35 @@ adding_Names_SQL <- function(
         auto_unbox = TRUE, na = "null", digits = NA
       ))
       
-      updated <- DBI::dbExecute(con_merged, "
+      n <- DBI::dbExecute(con_merged, "
         UPDATE ms_compound
         SET name = ?, annotation_status = 'provisional'
-        WHERE compound_id = ?
-          AND annotation_status = ?
-          AND name IS ?
+        WHERE compound_id = ? AND annotation_status = ? AND name IS ?
       ", params = list(
         new_name, row$compound_id, row$annotation_status, row$previous_name
       ))
+      if (n != 1L) stop("Could not update compound ", row$compound_id, ".")
       
-      if (updated != 1L) {
-        stop("Could not update compound ", row$compound_id, ".")
-      }
-      
-      DBI::dbExecute(con_merged, '
+      DBI::dbExecute(con_merged, "
         INSERT INTO annotation_history (
           expid, compound_id, compound_accession, date, author,
           annotation_type, previous_name, new_name, previous_status, new_status,
           source_database, source_experiment_accession,
-          source_compound_accession, description, "references"
+          source_compound_accession, description, \"references\"
         ) VALUES (
-          ?, ?, ?, ?, NULL,
-          \'spectral matching\', ?, ?, ?, \'provisional\',
+          ?, ?, ?, ?, NULL, 'spectral matching', ?, ?, ?, 'provisional',
           ?, ?, ?, ?, NULL
         )
-      ', params = list(
-        row$expid, row$compound_id, row$compound_accession, annotation_date,
-        row$previous_name, new_name, row$annotation_status,
-        source_database, source_experiment_accession,
-        row$source_compound_accession, description
+      ", params = c(
+        list(row$expid, row$compound_id, row$compound_accession, annotation_date,
+             row$previous_name, new_name, row$annotation_status),
+        source_values, list(description)
       ))
-      
       count <- count + 1L
     }
-    
     count
-  }
+  })
   
-  updated_count <- DBI::dbWithTransaction(con_merged, record_names())
   message(updated_count, " compound name update(s) recorded in annotation_history.")
   invisible(updated_count)
 }

@@ -264,17 +264,6 @@ calculate_GNPS_SQL <- function(sql_path, expid,
       create_gnps_table("gnps", names(gnps))
       DBI::dbAppendTable(con, "gnps", gnps)
     } else if (migrate) {
-      DBI::dbExecute(con, "
-        CREATE TABLE gnps_unmatched_legacy AS
-        SELECT g.*
-        FROM gnps AS g
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM ms_compound AS m
-          WHERE m.compound_id = g.compound_id
-        )
-      ")
-      
       create_gnps_table("gnps_migration", names(gnps))
       DBI::dbAppendTable(con, "gnps_migration", gnps)
       DBI::dbExecute(con, 'DROP TABLE "gnps"')

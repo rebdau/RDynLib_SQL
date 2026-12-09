@@ -347,17 +347,6 @@ calculate_CSPP_SQL <- function(sql_path, expid,
       create_cspp("cspp")
       DBI::dbAppendTable(con, "cspp", results)
     } else if (migrate) {
-      DBI::dbExecute(con, "
-        CREATE TABLE cspp_unmatched_legacy AS
-        SELECT c.*
-        FROM cspp AS c
-        WHERE NOT EXISTS (
-          SELECT 1
-          FROM ms_compound AS m
-          WHERE m.compound_id = c.compound_id
-        )
-      ")
-      
       create_cspp("cspp_migration")
       DBI::dbAppendTable(con, "cspp_migration", results)
       DBI::dbExecute(con, 'DROP TABLE "cspp"')
@@ -365,13 +354,6 @@ calculate_CSPP_SQL <- function(sql_path, expid,
         con, 'ALTER TABLE "cspp_migration" RENAME TO "cspp"'
       )
       
-      archived <- DBI::dbGetQuery(
-        con, "SELECT COUNT(*) AS n FROM cspp_unmatched_legacy"
-      )$n
-      log(
-        "Archived %s unmatched rows in cspp_unmatched_legacy.",
-        as.character(archived)
-      )
     } else {
       for (col in setdiff(names(results), info$name)) {
         DBI::dbExecute(con, paste(

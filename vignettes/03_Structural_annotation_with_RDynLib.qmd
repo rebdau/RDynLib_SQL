@@ -404,8 +404,7 @@ We now store the selected spectral matches in the flax seed FTneg DynLib databas
 
 ```{r}
 # Add the selected matches to the msms_spectrum table
-add_spectral_matches(con_fft, ftms_matches22_sel)
-
+add_spectral_matches(con_recipient = con_fft, sim_table = ftms_matches22_sel, con_source = con_merged)
 # Verify the addition, displaying only relevant columns
 DBI::dbGetQuery(
     con_fft,
@@ -413,7 +412,8 @@ DBI::dbGetQuery(
         "SELECT spectrum_id, ms_level, compound_id, precursor_mz,
                 spectrum_type, match_name, match_score,
                 match_mslevel, match_common, match_precursor_mz,
-                match_compound_id, match_spectrum_type
+                match_compound_id, match_spectrum_type, match_source_database,
+                match_source_experiment_accession, match_compound_accession
          FROM msms_spectrum WHERE spectrum_id IN (",
         paste(query_ids, collapse = ", "), ")"
     )
@@ -1561,13 +1561,13 @@ Here, we use the resulting alignment to investigate the complementarity of FT-MS
 ### Importing alignment results
 
 ```{r}
-assoc_path <- here("data", "flax_qtn_ftn_align.txt")
+assoc_path <- here("data", "flax_alignment_accessions.txt")
 alignment <- read.delim(assoc_path, colClasses = "character")
 
 # Retain one row per distinct FTneg–QTOFneg pair
 assoc <- unique(data.frame(
-    ft_id = alignment$ref_compid,
-    qt_id = alignment$target_compid
+    ft_id = alignment$ref_compound_accession,
+    qt_id = alignment$target_compound_accession
 ))
 
 head(assoc)
@@ -1836,14 +1836,99 @@ Adding names in ftms
 adding_Names_SQL(con_fft,  spectrum_type = "individual", msLevel = 2, compound_id = NULL,
     overwrite = FALSE )
 ```
+6 compound names are updated recorded in annotation_history
 
-## Transfer annotations between aligned databases
-After testing the different types of the alignement functions in RDynlib, now we can transfer the names of the aligned compounds between databases: We test the function on the flax ftms data
+###Check annotation history table
 
 ```{r}
-dir <- here("data")
-SubDBNameTransfer_SQL(sqlite_dir = dir,  assoc_path = alignment_output )
+dbGetQuery(con_test, "select * from annotation_history")
 ```
+
+
+## Transfer annotations between aligned databases
+Use `transfer_annotation_SQL()` after the compound alignment step. The function checks each aligned compound against its database and experiment, then evaluates both directions using the annotations present at the start of the run.
+### Prepare the alignment output
+
+Provide a tab-separated alignment file with the exact column names below. Use one reference database and one target database per file.
+
+| Column | Contents |
+|---|---|
+| `ref_database`, `target_database` | SQLite filenames relative to `sqlite_dir`. The two sides can refer to the same file. |
+| `ref_compid`, `target_compid` | Local compound IDs within those databases. |
+
+see **RDynlib_alignment_sql_flax.qmd** for more detailed about the alignment.
+
+The function looks up each compound’s experiment ID in `ms_compound`. If the file includes `ref_expid` or `target_expid`, the function checks those IDs against the database. Additional columns, such as retention-time and mass differences, are included in the history event.
+
+###Annotation transfer
+We first review the proposed transfers between the aligned FTneg and QTOFneg compounds. Then we enter yes to apply the transfer between the sql databases, or no to do not apply the transfer. 
+Start with `preview$counts` to see which combinations of annotation status
+were encountered. Use `preview$transfers` to see which changes are eligible
+to be written and `preview$ambiguous` to see proposals that require review.
+```{r}
+#| eval: false
+transfer_annotation_SQL(
+  ref_db = here("data/zenodo", "flax_ftneg.sqlite"),
+  target_db = here("data/zenodo", "flax_qtofneg.sqlite"),
+  assoc_path = here("data", "flax_alignment_accessions.txt")
+)
+```
+
+The counts summarize directed alignment entries before competing proposals are resolved. A missing recipient receives a provisional name. A provisional recipient retains its existing name and receives the new label as a suffix. Compatible populated structural fields are preserved, and missing structural fields are filled from the source when available. Proposals that disagree with a provisional recipient's populated structure are reported as ambiguous. Curated differences are reported separately.
+
+
+A confirmed run records source provenance, structural data and supporting alignment fields in the recipient's `annotation_history`. Multiple same date events for a compound share one history row. The `annotation_events` column preserves individual transfers and their history values as separate JSON lines. The function skips transfers that would make no change.
+
+### Confirm and interpret the results
+
+After reviewing the preview, we ran the apply command and typed `yes`.
+`result$applied` returned **18**. The rows in
+`result$transfers` show which database received each annotation.
+
+```{r}
+#| eval: false
+with(result$transfers, table(source_database, recipient_database))
+```
+We applied 18 annotation transfers, 17 from FTneg to QTOFneg and one in the reverse direction. For example, the provisional sinapoyl hexose annotation from FTneg compound 101205 filled the missing name of QTOFneg compound 45816. In the reverse direction, the provisional p-coumaroyl shikimic acid annotation from QTOFneg compound 45904 was appended to the existing provisional name of FTneg compound 101085.
+
+### Verify the changes in SQLite
+
+Check `ms_compound` to see the saved name and status. Query
+`annotation_history` in the same recipient database to verify the transfer
+was recorded. The following example checks QTOFneg compounds `45816`
+(applied) and `45831` (skipped).
+
+```{r}
+con_fft     <- dbConnect(SQLite(), flax_ftneg)
+#dbGetQuery(con_fft, "select * from annotation_history")
+dbGetQuery(con_fft, "select * from ms_compound where compound_id = 100930")
+
+```
+
+Check `ms_compound` to see the saved name and status. Query
+`annotation_history` in the same recipient database to verify the transfer
+was recorded. The following example checks QTOFneg compounds `45816`
+(applied) and `45831` (skipped).
+```{r}
+flax_qtofneg  <- file.path(zenodo_dir, "flax_qtofneg.sqlite")
+con_fqt <- dbConnect(SQLite(), flax_qtofneg)
+print(DBI::dbGetQuery(con_fqt, "
+    SELECT compound_id, name, annotation_status
+    FROM ms_compound
+    WHERE compound_id IN (45816, 45831)
+    ORDER BY compound_id
+  "))
+
+  print(DBI::dbGetQuery(con_fqt, "
+    SELECT compound_id, date, annotation_type, description
+    FROM annotation_history
+    WHERE compound_id = 45816 AND annotation_type = 'alignment'
+  "))
+```
+The example output from QTOFneg contained 17 new `alignment` history rows
+and 8 earlier `name addition` rows. The reverse transfer is recorded in
+the FTneg database. To trace a transferred name back to its source, inspect
+the `annotation_events` field for the source compound and experiment accessions.
 
 
 ## Curate a compound name interactively
@@ -1854,7 +1939,18 @@ Use EnterName_SQL() to update a compound name in DynLib and record structural in
 This manual curation step lets you refine tentative annotations transferred in the previous sections.
 ```{r}
 #| eval: false
-EnterName_SQL(ft_path, CoMPID = 101280)
+EnterName_SQL(flax_ftneg, CoMPID = 101280)
+```
+Check the annotation history table to make sure that the history 
+
+```{r}
+DBI::dbGetQuery(con_fft, "
+  SELECT compound_accession, previous_name, new_name,
+         previous_status, new_status, author, description, \"references\"
+  FROM annotation_history
+  WHERE annotation_type = 'manual annotation'
+  ORDER BY annotation_id DESC
+")
 ```
 
 #Annotation history
@@ -1869,4 +1965,3 @@ if (file.exists(annotation_csv)) {
     message("Add annotation_history_final.csv to data/ to run the history import.")
 }
 ```
-
