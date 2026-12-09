@@ -30,7 +30,10 @@
 #' status of a stored compound based on the name column, it could be missing, 
 #' provisional or curated. 
 #'
-#' @param sps A Spectra object containing the spectra to store.
+#' @param sps A Spectra object containing the spectra to store. The spectrum
+#' type can be supplied as \code{spectrum.type} or \code{spectrum_type}.
+#' If both columns are present, \code{spectrum.type} takes precedence,
+#' and missing values are filled from \code{spectrum_type}.
 #'
 #' @param dbfile `character(1)` Path to the output SQLite database.
 #'
@@ -602,8 +605,10 @@ createSpectraSQLite <- function(
     polarity =
       getcol("polarity"),
     
-    spectrum_type =
-      getcol("spectrum.type"),
+    spectrum_type = dplyr::coalesce(
+      as.character(getcol("spectrum.type")),
+      as.character(getcol("spectrum_type"))
+    ),
     
     precursor_mz =
       getcol("precursorMz"),
