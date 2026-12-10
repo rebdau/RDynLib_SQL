@@ -26,6 +26,7 @@ ftpos_path   <- file.path(zenodo_dir, "DyLib_FTMS_pos.sqlite")
 qtofneg_path <- file.path(zenodo_dir, "DYL_FLAX_QTOFneg.sqlite")
 qtofpos_path <- file.path(zenodo_dir, "DyLib_QTOF_pos.sqlite")
 
+maize_qtpos   <- file.path(zenodo_dir, "maize_qtofpos.sqlite")
 maize_ftneg   <- file.path(zenodo_dir, "maize_ftneg.sqlite")
 maize_ftpos   <- file.path(zenodo_dir, "maize_ftpos.sqlite")
 maize_qtofneg <- file.path(zenodo_dir, "maize_qtofneg.sqlite")
@@ -78,7 +79,39 @@ con_mqtneg  <- connect_dynlib(maize_qtofneg)
 con_fft     <- connect_dynlib(flax_ftneg)
 con_fqt     <- connect_dynlib(flax_qtofneg)
 con_hdgft   <- connect_dynlib(hdg_ftneg)
+con_mqtofpos   <- connect_dynlib(maize_qtpos)
+
 ```
+
+delete compounds from maize ft pos
+```{r}
+dbGetQuery(con_mqtofpos, "
+    SELECT COUNT(*) AS compounds_to_delete
+    FROM ms_compound AS c
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM msms_spectrum AS s
+        WHERE s.compound_id = c.compound_id
+    )
+")
+
+dbExecute(con_ftpos, "PRAGMA foreign_keys = ON")
+
+deleted <- dbWithTransaction(con_ftpos, {
+    dbExecute(con_ftpos, "
+        DELETE FROM ms_compound
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM msms_spectrum AS s
+            WHERE s.compound_id = ms_compound.compound_id
+        )
+    ")
+})
+
+deleted
+```
+
+
 
 
 ```{r}

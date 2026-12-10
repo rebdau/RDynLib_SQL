@@ -416,8 +416,9 @@ createSpectraSQLite <- function(
     nodename =
       cmp$feature_id,
     
+    # Store compound retention times in minutes.
     retention_time =
-      cmp$feature_rtmed,
+      cmp$feature_rtmed / 60,
     
     mass_measured =
       cmp$feature_mzmed,

@@ -23,7 +23,46 @@ library(here)
 load_all()
 ```
 
+```{r}
+#con_mftneg  <- dbConnect(SQLite(), maize_ftneg) has already the good spectrum type
+#con_mqtneg  <- dbConnect(SQLite(), maize_qtofneg) the same
+#maize FTpos
+
+maize_ftpos <- here("data", "zenodo", "maize_ftpos.sqlite")
+con_mftpos <- dbConnect(RSQLite::SQLite(), maize_ftpos)
+
+#maize QTOFpos
+maize_qtofpos <- here("data", "zenodo", "maize_qtofpos.sqlite")
+con_mqtpos <- dbConnect(RSQLite::SQLite(), maize_qtofpos)
+
+```
+
+```{r}
+dbGetQuery(con_mftpos, "select * from msms_spectrum LIMIT 1")
+```
+
+
 #FTMS
+maize ft pos
+```{r}
+DBI::dbWithTransaction(con_mftpos, {
+    if (!"spectrum_type" %in% DBI::dbListFields(con_mftpos, "msms_spectrum")) {
+        DBI::dbExecute(
+            con_mftpos,
+            "ALTER TABLE msms_spectrum ADD COLUMN spectrum_type TEXT"
+        )
+    }
+
+    DBI::dbExecute(
+        con_mftpos,
+        "UPDATE msms_spectrum SET spectrum_type = 'individual'"
+    )
+})
+```
+```{r}
+dbGetQuery(con_mftpos, "select * from msms_spectrum LIMIT 1")
+```
+
 
 ```{r}
 FT_path <- here("data","MAIZE_flax_herba_FTMSneg.sqlite")
@@ -62,8 +101,31 @@ dbGetQuery(FT_con, "Select * from msms_spectrum where spectrum_type = 'individua
 ```{r}
 QTOF_path <- here("data","MAIZE_FLAX_QTOFneg.sqlite")
 QTOF_con <- DBI::dbConnect(RSQLite::SQLite(), QTOF_path)
-  
+#maize QTOFpos
+maize_qtofpos <- here("data", "zenodo", "maize_qtofpos.sqlite")
+con_mqtpos <- dbConnect(RSQLite::SQLite(), maize_qtofpos)
 ```
+
+```{r}
+DBI::dbWithTransaction(con_mqtpos, {
+    if (!"spectrum_type" %in% DBI::dbListFields(con_mqtpos, "msms_spectrum")) {
+        DBI::dbExecute(
+            con_mqtpos,
+            "ALTER TABLE msms_spectrum ADD COLUMN spectrum_type TEXT"
+        )
+    }
+
+    DBI::dbExecute(
+        con_mqtpos,
+        "UPDATE msms_spectrum SET spectrum_type = 'individual'"
+    )
+})
+```
+```{r}
+dbGetQuery(con_mqtpos, "select * from msms_spectrum LIMIT 1")
+```
+
+
 
 ```{r}
 DBI::dbExecute(
@@ -74,6 +136,8 @@ DBI::dbExecute(
 )
 
 ```
+
+
 ```{r}
 DBI::dbExecute(
   QTOF_con,
