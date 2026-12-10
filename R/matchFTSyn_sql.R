@@ -1,55 +1,70 @@
-#' @title Match FT and QTOF MS2 spectra based on local alignments 
+#' Filter locally aligned FTMS and QTOF compounds by MS2 matching
 #'
-#' @description
-#' `matchFTSyn_SQL()` filters locally aligned FTMS–QTOF candidate pairs in
-#' (`LCal`) by comparing MS2 peak lists stored in SQL databases.
+#' Filters candidate compound pairs obtained by initial local
+#' alignment according to their MS2 fragment matching ratio.
+#' Retained compound pairs can subsequently be used to establish
+#' a retention-time regression model.
 #'
 #' @details
-#' The function:
-#' - Loads FT and QTOF MS2 spectra from SQLite via DBI
-#' - Applies polarity and spectrum-type filtering
-#' - Computes MS2 peak overlap for each FT–QTOF candidate pair
-#' - Removes pairs with less matched peaks based on a threshold
+#' MS2 fragment masses are retrieved from the selected reference
+#' and target experiments according to their ionization modes
+#' and spectrum types.
 #'
-#' @param LCal 
-#' `data.frame` A data.frame returned by `Aligning_General_SQL()` function.
-#' 
-#' @param FT_con `character(1)` A DBI connection object 
-#' to the FTMS SQLite database (the reference database).
-#' 
-#' @param QTOF_con `character(1)` A DBI connection object to the QTOF
-#' SQLite database.
-#' 
-#' @param polarity_ft `numeric(1)` Integer (0 or 1), refers to the polarity 
-#' of the ftms  experiment to align.
-#' 
-#' @param polarity_qtof `numeric(1)`Integer (0 or 1), refers to the polarity 
-#' of the qtof experiment to align.
-#' 
-#' @param minPeaks `Numeric(1)` Minimum MS2 matching ratio required.
-#' 
-#' @param spectrum_type_FT `character(1)` Spectrum type to use for the FT-MS
-#'        spectra. If `NULL` and the database does not contain a `spectrum_type`
-#'        column, all spectra are used.
+#' Spectral matching is based on the fraction of reference FTMS
+#' fragment ions also found in the target QTOF spectrum.
+#' Additional target fragment ions do not penalize the matching
+#' ratio.
 #'
-#' @param spectrum_type_QTOF `character(1)` Spectrum type to use for the QTOF
-#'        spectra. If `NULL` and the database does not contain a `spectrum_type`
-#'        column, all spectra are used.
+#' When `fragment_resolution = "unit"`, fragment masses from both
+#' experiments are rounded to integers and duplicates are removed.
+#' This option should also be used for comparisons between unit-
+#' and high-resolution fragmentation spectra.
 #'
-#' @return A filtered version of `LCal`, keeping only MS2 supported matches.
+#' When `fragment_resolution = "high"`, fragment masses are
+#' compared without integer rounding.
 #'
-#' @importFrom DBI dbConnect
+#' For opposite-polarity comparisons, target fragment masses are
+#' corrected by 2 Da or 2.014553 Da for unit- or high-resolution
+#' matching, respectively. This correction assumes corresponding
+#' singly charged protonated and deprotonated fragment ions.
 #'
-#' @importFrom DBI dbDisconnect
+#' Candidate pairs without available MS2 fragment masses or with
+#' a matching ratio below `minPeaks` are discarded.
 #'
-#' @importFrom RSQLite SQLite
-#' 
-#' @importFrom DBI dbGetQuery
-#' 
-#' @importMethodsFrom DBI dbListFields
-#' 
-#' @author Ahlam Mentag
+#' @param LCal Matrix or data.frame containing candidate compound
+#'   pairs returned by [Aligning_General_SQL()].
+#' @param FT_con A DBI connection to the reference FTMS SQLite
+#'   database.
+#' @param QTOF_con A DBI connection to the target QTOF SQLite
+#'   database.
+#' @param FT_expnr Reference FTMS experiment identifier (`expid`).
+#' @param QTOF_expnr Target QTOF experiment identifier (`expid`).
+#' @param polarity_ft `integer(1)` Reference FTMS ionization
+#'   mode: 0 for negative and 1 for positive.
+#' @param polarity_qtof `integer(1)` Target QTOF ionization
+#'   mode: 0 for negative and 1 for positive.
+#' @param minPeaks `numeric(1)` Minimum fraction of reference
+#'   MS2 fragment ions matched in the target spectrum.
+#'   Default is 0.6.
+#' @param spectrum_type_FT `character(1)` Spectrum type used for
+#'   FTMS MS2 matching. Required if the FTMS database contains a
+#'   `spectrum_type` column; otherwise ignored.
+#' @param spectrum_type_QTOF `character(1)` Spectrum type used for
+#'   QTOF MS2 matching. Required if the QTOF database contains a
+#'   `spectrum_type` column; otherwise ignored.
+#' @param fragment_resolution `character(1)` Fragment mass
+#'   resolution used for spectral matching: `"unit"` or `"high"`.
+#'   Default is `"unit"`.
+#' @param tol `numeric(1)` Absolute fragment m/z matching
+#'   tolerance in Da. Default is 0.01.
 #'
+#' @return A filtered version of `LCal` containing unique candidate
+#'   compound pairs satisfying the spectral matching criterion.
+#'
+#' @seealso [Aligning_General_SQL()], [Aligning_FT_QTOF_SQL()],
+#'   [FillAssocFTnQTOFn_SQL()]
+#'
+#' @author Rebecca Dauwe, Ahlam Mentag
 #' @export
 matchFTSyn_SQL <- function(
     LCal,
@@ -61,340 +76,65 @@ matchFTSyn_SQL <- function(
     polarity_qtof = 0,
     minPeaks = 0.6,
     spectrum_type_FT = NULL,
-    spectrum_type_QTOF = NULL
+    spectrum_type_QTOF = NULL,
+    fragment_resolution = c("unit", "high"),
+    tol = 0.01
 ) {
   
-  if (is.null(LCal) || nrow(LCal) == 0) {
-    message(
-      "No candidate alignments found; returning empty LCal."
-    )
+  fragment_resolution <- match.arg(fragment_resolution)
+  
+  # Check candidate alignments
+  if (is.null(LCal) || nrow(LCal) == 0L) {
     return(LCal)
   }
   
-  
-  # Check spectrum_type columns
-  ft_cols <- DBI::dbListFields(
-    FT_con,
-    "msms_spectrum"
+  # Load FT MS2 fragment ions
+  ms2_ft <- load_alignment_ms2(
+    con = FT_con,
+    expnr = FT_expnr,
+    polarity = polarity_ft,
+    spectrum_type = spectrum_type_FT
   )
   
-  qtof_cols <- DBI::dbListFields(
-    QTOF_con,
-    "msms_spectrum"
+  # Load QTOF MS2 fragment ions
+  ms2_qtof <- load_alignment_ms2(
+    con = QTOF_con,
+    expnr = QTOF_expnr,
+    polarity = polarity_qtof,
+    spectrum_type = spectrum_type_QTOF
   )
   
-  has_type_FT <- "spectrum_type" %in% ft_cols
-  has_type_QTOF <- "spectrum_type" %in% qtof_cols
+  # Check availability of spectra
+  if (length(ms2_ft) == 0L ||
+      length(ms2_qtof) == 0L) {
+    
+    warning("No MS2 spectra found in one or both experiments.")
+    
+    return(LCal[0, , drop = FALSE])
+  }
   
+  # Calculate spectral matching ratios
+  ratios <- rep(NA_real_, nrow(LCal))
   
-  # Check spectrum type arguments
-  if (has_type_FT && is.null(spectrum_type_FT)) {
-    stop(
-      "`spectrum_type_FT` must be provided because ",
-      "`spectrum_type` exists in the FT database."
+  for (i in seq_len(nrow(LCal))) {
+    
+    ft_id <- as.character(LCal[i, 1])
+    qtof_id <- as.character(LCal[i, 7])
+    
+    ratios[i] <- match_alignment_fragments(
+      ref_peaks = ms2_ft[[ft_id]],
+      target_peaks = ms2_qtof[[qtof_id]],
+      polarity_ref = polarity_ft,
+      polarity_target = polarity_qtof,
+      fragment_resolution = fragment_resolution,
+      tol = tol
     )
   }
   
-  if (has_type_QTOF && is.null(spectrum_type_QTOF)) {
-    stop(
-      "`spectrum_type_QTOF` must be provided because ",
-      "`spectrum_type` exists in the QTOF database."
-    )
-  }
-  
-  
-  # Load compounds from selected FT experiment
-  subdb_ft <- DBI::dbGetQuery(
-    FT_con,
-    "
-    SELECT
-      retention_time,
-      mass_measured,
-      compound_id
-    FROM ms_compound
-    WHERE expid = ?
-    ORDER BY compound_id
-    ",
-    params = list(
-      FT_expnr
-    )
+  # Retain candidate pairs supported by MS2 similarity
+  keep <- which(
+    !is.na(ratios) & ratios >= minPeaks
   )
   
-  
-  # Load compounds from selected QTOF experiment
-  subdb_syn <- DBI::dbGetQuery(
-    QTOF_con,
-    "
-    SELECT
-      retention_time,
-      mass_measured,
-      compound_id
-    FROM ms_compound
-    WHERE expid = ?
-    ORDER BY compound_id
-    ",
-    params = list(
-      QTOF_expnr
-    )
-  )
-  
-  
-  # Build FT query
-  ft_query <- "
-    SELECT
-      s.compound_id,
-      p.mz
-    FROM msms_spectrum s
-    JOIN msms_spectrum_peak p
-      USING(spectrum_id)
-    JOIN ms_compound c
-      USING(compound_id)
-    WHERE s.ms_level = ?
-      AND s.polarity = ?
-      AND c.expid = ?
-  "
-  
-  ft_params <- list(
-    2,
-    polarity_ft,
-    FT_expnr
-  )
-  
-  
-  # Add spectrum_type filter only if column exists
-  if (has_type_FT) {
-    
-    ft_query <- paste0(
-      ft_query,
-      " AND s.spectrum_type = ?"
-    )
-    
-    ft_params <- c(
-      ft_params,
-      list(spectrum_type_FT)
-    )
-  }
-  
-  
-  ft_query <- paste0(
-    ft_query,
-    " ORDER BY s.compound_id, p.mz"
-  )
-  
-  
-  # Retrieve FT MS2 peaks
-  ms2_ft_df <- DBI::dbGetQuery(
-    FT_con,
-    ft_query,
-    params = ft_params
-  )
-  
-  
-  # Build QTOF query
-  qtof_query <- "
-    SELECT
-      s.compound_id,
-      p.mz
-    FROM msms_spectrum s
-    JOIN msms_spectrum_peak p
-      USING(spectrum_id)
-    JOIN ms_compound c
-      USING(compound_id)
-    WHERE s.ms_level = ?
-      AND s.polarity = ?
-      AND c.expid = ?
-  "
-  
-  qtof_params <- list(
-    2,
-    polarity_qtof,
-    QTOF_expnr
-  )
-  
-  
-  # Add spectrum_type filter only if column exists
-  if (has_type_QTOF) {
-    
-    qtof_query <- paste0(
-      qtof_query,
-      " AND s.spectrum_type = ?"
-    )
-    
-    qtof_params <- c(
-      qtof_params,
-      list(spectrum_type_QTOF)
-    )
-  }
-  
-  
-  qtof_query <- paste0(
-    qtof_query,
-    " ORDER BY s.compound_id, p.mz"
-  )
-  
-  
-  # Retrieve QTOF MS2 peaks
-  ms2_syn_df <- DBI::dbGetQuery(
-    QTOF_con,
-    qtof_query,
-    params = qtof_params
-  )
-  
-  
-  # Check spectra
-  if (nrow(ms2_ft_df) == 0) {
-    
-    warning(
-      "No FT MS2 spectra found for experiment ",
-      FT_expnr,
-      "."
-    )
-    
-    return(
-      LCal[0, , drop = FALSE]
-    )
-  }
-  
-  
-  if (nrow(ms2_syn_df) == 0) {
-    
-    warning(
-      "No QTOF MS2 spectra found for experiment ",
-      QTOF_expnr,
-      "."
-    )
-    
-    return(
-      LCal[0, , drop = FALSE]
-    )
-  }
-  
-  
-  # Round and split FT spectra by compound
-  ms2_ft_list <- split(
-    round(ms2_ft_df$mz),
-    ms2_ft_df$compound_id
-  )
-  
-  ms2_ft_list <- lapply(
-    ms2_ft_list,
-    unique
-  )
-  
-  
-  # Round and split QTOF spectra by compound
-  ms2_syn_list <- split(
-    round(ms2_syn_df$mz),
-    ms2_syn_df$compound_id
-  )
-  
-  ms2_syn_list <- lapply(
-    ms2_syn_list,
-    unique
-  )
-  
-  
-  # Align MS2 lists by compound ID
-  ms2.ft <- ms2_ft_list[
-    as.character(
-      subdb_ft$compound_id
-    )
-  ]
-  
-  ms2.syn <- ms2_syn_list[
-    as.character(
-      subdb_syn$compound_id
-    )
-  ]
-  
-  
-  # Replace missing spectra with empty vectors
-  ms2.ft[
-    sapply(ms2.ft, is.null)
-  ] <- list(integer(0))
-  
-  ms2.syn[
-    sapply(ms2.syn, is.null)
-  ] <- list(integer(0))
-  
-  
-  # Filter candidate pairs
-  i <- 1
-  
-  while (i <= nrow(LCal)) {
-    
-    ft.compid <- LCal[i, 1]
-    syn.compid <- LCal[i, 7]
-    
-    
-    ft.row <- which(
-      subdb_ft$compound_id == ft.compid
-    )
-    
-    syn.row <- which(
-      subdb_syn$compound_id == syn.compid
-    )
-    
-    
-    # Compound not found
-    if (length(ft.row) == 0 ||
-        length(syn.row) == 0) {
-      
-      LCal <- LCal[
-        -i,
-        ,
-        drop = FALSE
-      ]
-      
-      next
-    }
-    
-    
-    # Retrieve spectra
-    ms2ion <- ms2.ft[[ft.row[1]]]
-    msmsion <- ms2.syn[[syn.row[1]]]
-    
-    
-    # Remove pairs without spectra
-    if (length(ms2ion) == 0 ||
-        length(msmsion) == 0) {
-      
-      LCal <- LCal[
-        -i,
-        ,
-        drop = FALSE
-      ]
-      
-      next
-    }
-    
-    
-    # Number of matching fragment ions
-    same_ion <- sum(
-      ms2ion %in% msmsion
-    )
-    
-    
-    # Fraction of FT ions found in QTOF
-    matching_ratio <- same_ion /
-      length(ms2ion)
-    
-    
-    if (matching_ratio < minPeaks) {
-      
-      LCal <- LCal[
-        -i,
-        ,
-        drop = FALSE
-      ]
-      
-      next
-    }
-    
-    
-    i <- i + 1
-  }
-  
-  
-  unique(LCal)
+  return(unique(LCal[keep, , drop = FALSE]))
 }
