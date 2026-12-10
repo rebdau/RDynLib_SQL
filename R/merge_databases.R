@@ -26,9 +26,6 @@
 #' @param output_db `Character(1)`. Path where the merged SQLite database
 #'   will be written.
 #'
-#' @param convert_add_rt `Logical(1)`. If `TRUE`, retention times
-#'   (`rtime` and `retention_time`) from `add_db` are converted from
-#'   seconds to minutes by dividing them by 60. Default is `FALSE`.
 #'
 #' @param database_name Optional name for the merged database. By default,
 #'   keep the name in `main_db`'s metadata `source` row. Supply a name if
@@ -48,7 +45,6 @@ merge_databases <- function(
     main_db,
     add_db,
     output_db,
-    convert_add_rt = FALSE,
     database_name = NULL
 ) {
   
@@ -814,31 +810,6 @@ merge_databases <- function(
     keys <- c(keys_main, keys_add)
     tbl_add <- shift_ids(tbl_add, keys)
     
-    
-    # Convert ADD retention time from seconds -> minutes
-    
-    if (
-      convert_add_rt &&
-      !is.null(tbl_add)
-    ) {
-      
-      if ("rtime" %in% names(tbl_add)) {
-        
-        tbl_add$rtime <-
-          as.numeric(
-            tbl_add$rtime
-          ) / 60
-      }
-      
-      
-      if ("retention_time" %in% names(tbl_add)) {
-        
-        tbl_add$retention_time <-
-          as.numeric(
-            tbl_add$retention_time
-          ) / 60
-      }
-    }
     
     
     if (tolower(tbl_name) == "ms_compound") {

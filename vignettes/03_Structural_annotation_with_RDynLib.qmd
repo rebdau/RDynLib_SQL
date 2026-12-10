@@ -130,8 +130,7 @@ if (!file.exists(target_DL_FTneg)) {
 merge_databases(
     main_db = maize_ftneg,
     add_db = hdg_ftneg,
-    output_db = target_DL_FTneg,
-    convert_add_rt = FALSE
+    output_db = target_DL_FTneg
 )
 }
 

@@ -30,6 +30,7 @@
 #' status of a stored compound based on the name column, it could be missing, 
 #' provisional or curated. 
 #'
+#' Retention time is directly converted to minutes.
 #' @param sps A Spectra object containing the spectra to store. The spectrum
 #' type can be supplied as \code{spectrum.type} or \code{spectrum_type}.
 #' If both columns are present, \code{spectrum.type} takes precedence,
