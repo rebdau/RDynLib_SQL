@@ -1,43 +1,85 @@
-#' @title Plot FTMS-Synapt retention-time alignment
+#' @title Plot retention time alignment
 #'
 #' @description
-#' Helper function that visualizes the retention-time alignment between FTMS
-#' and Synapt data using a previously fitted piecewise regression model.
-#' FTMS and Synapt retention times are extracted from the alignment table and
-#' displayed as a scatter plot. The regression curve defined by `rg` is added
-#' to the plot, together with the corresponding regression equation.
+#' Helper function that visualizes the retention time alignment
+#' between reference and target experiments using a previously
+#' fitted piecewise regression model. The retention times are
+#' displayed as a scatter plot, together with the fitted regression
+#' curve and the corresponding regression equation.
 #'
-#' @param LCal A matrix or data frame containing the LC alignment results.
-#'   The second column contains FTMS retention times and the fourth column
-#'   contains Synapt retention times.
-#' @param rg A numeric vector containing the parameters of the piecewise
-#'   retention-time regression model.
+#' @param LCal A matrix or data frame containing the LC alignment
+#'   results. The second column contains reference retention times
+#'   and the fourth column contains target retention times.
+#' @param rg A numeric vector containing the parameters of the
+#'   piecewise retention time regression model.
+#' @param main Character string specifying the plot title.
+#' @param xlab Character string specifying the reference axis label.
+#' @param ylab Character string specifying the target axis label.
 #'
-#' @return This function is called for its side effect of generating a
-#'   retention-time alignment plot. It does not explicitly return a value.
-#'
+#' @return Called for its side effect of generating a retention
+#'   time alignment plot.
 #'
 #' @noRd
-PlotPie_LCalign <- function(LCal, rg) {
-	LCal.FT<-as.numeric(LCal[,2]) # FT retention times
-	LCal.Syn<-as.numeric(LCal[,4]) # Synapt retention times
-	plot(LCal.FT~LCal.Syn,xlab="Synapt",ylab="FTMS",mgp=c(2,0.5,0),col=5,cex.axis=0.8)
-	min.FT=max(LCal.FT)/1000
-	x.p=seq(min.FT,max(LCal.FT),min.FT)
-	t1.p=as.numeric(rep(0,1000))
-	t2.p=as.numeric(rep(0,1000))
-	for (i in 1:1000){
-	 if(rg[3]!=0){
-	  t1.p[i]=ifelse(x.p[i]>rg[3],x.p[i]-rg[3],0)
-	 }
-	 if(rg[5]!=0){
-	  t2.p[i]=ifelse(x.p[i]>rg[5],x.p[i]-rg[5],0)
-	 }
-	}
-	y.p=rg[1]+rg[2]*x.p+rg[4]*t1.p+rg[6]*t2.p
-	lines(y.p,x.p) 
-	pst<-paste("IWLS: Syn=",round(rg[1],digits=2),"+",round(rg[2],digits=2),"FT+",
-		round(rg[4],digits=2),"FT[time>",round(rg[3],digits=0),"]+",
-		round(rg[6],digits=2),"FT[time>",round(rg[5],digits=0),"]")
-	title(main="FT vs Synapt retention times (min)",sub=pst,cex.main=1,cex.sub=0.8)
+PlotPie_LCalign <- function(
+    LCal,
+    rg,
+    main = "Retention time alignment",
+    xlab = "Reference retention time (min)",
+    ylab = "Target retention time (min)"
+) {
+  
+  rt_ref <- as.numeric(LCal[, 2])
+  rt_target <- as.numeric(LCal[, 4])
+  
+  plot(
+    rt_ref, rt_target,
+    xlab = xlab,
+    ylab = ylab,
+    mgp = c(2, 0.5, 0),
+    col = 5,
+    cex.axis = 0.8
+  )
+  
+  # Generate reference retention times for the regression curve
+  x.p <- seq(
+    min(rt_ref),
+    max(rt_ref),
+    length.out = 1000
+  )
+  
+  # Calculate piecewise regression terms
+  t1.p <- if (rg[3] != 0) pmax(0, x.p - rg[3]) else 0
+  t2.p <- if (rg[5] != 0) pmax(0, x.p - rg[5]) else 0
+  
+  # Predict target retention times
+  y.p <- rg[1] + rg[2] * x.p +
+    rg[4] * t1.p + rg[6] * t2.p
+  
+  lines(x.p, y.p)
+  
+  # Construct regression equation
+  pst <- paste0(
+    "RTtarget = ", round(rg[1], 2),
+    sprintf(" %+.2f RTref", rg[2])
+  )
+  
+  if (rg[3] != 0) {
+    pst <- paste0(
+      pst,
+      sprintf(" %+.2f max(0, RTref - %.2f)", rg[4], rg[3])
+    )
+  }
+  
+  if (rg[5] != 0) {
+    pst <- paste0(
+      pst,
+      sprintf(" %+.2f max(0, RTref - %.2f)", rg[6], rg[5])
+    )
+  }
+  title(
+    main = main,
+    sub = pst,
+    cex.main = 1,
+    cex.sub = 0.8
+  )
 }
