@@ -33,7 +33,7 @@
 #' the retention-time regression model.
 #'
 #' @param LCal Data frame containing candidate compound pairs
-#'   returned by Aligning_General_SQL().
+#'   returned by align_initial_candidates_SQL().
 #' @param con A DBI connection to a DynLib SQLite database.
 #' @param expnr1 Identifier of the reference experiment.
 #' @param expnr2 Identifier of the target experiment.
@@ -56,7 +56,7 @@
 #'   unique candidate compound pairs satisfying both spectral
 #'   similarity criteria.
 #'
-#' @seealso [Aligning_General_SQL()], [Aligning_Exp_SQL()],
+#' @seealso [Aligning_Exp_SQL()],
 #'   [FillAssocExp_SQL()]
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag

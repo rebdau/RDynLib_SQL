@@ -1,12 +1,12 @@
-#' Identify final compound associations between FTMS and QTOF experiments
+#' Identify final compound associations between LC-MS experiments
 #'
-#' Identifies compound associations between FTMS and QTOF experiments
+#' Identifies compound associations between LC-MS experiments
 #' based on precursor mass matching, predicted retention times and
 #' MS2 fragment matching. Validated candidate associations are added
 #' to an accession-based association table.
 #'
 #' @details
-#' For each reference FTMS compound, candidate target compounds
+#' For each reference reference compound, candidate target compounds
 #' are selected based on precursor mass and retention-time tolerances.
 #' Expected target retention times are calculated using the
 #' previously established piecewise regression model.
@@ -27,15 +27,15 @@
 #' reference compound. Multiple reference compounds may be
 #' associated with the same target compound.
 #'
-#' @param FT_con A DBI connection to the reference FTMS SQLite
+#' @param ref_con A DBI connection to the reference SQLite
 #'   database.
-#' @param QTOF_con A DBI connection to the target QTOF SQLite
+#' @param target_con A DBI connection to the target SQLite
 #'   database.
 #' @param Assoc A data.frame containing existing compound
 #'   associations, NULL, or a path to a tab-delimited association
 #'   file.
-#' @param FT_expnr Reference FTMS experiment identifier (`expid`).
-#' @param QTOF_expnr Target QTOF experiment identifier (`expid`).
+#' @param ref_expnr Reference experiment identifier (`expid`).
+#' @param target_expnr Target experiment identifier (`expid`).
 #' @param cutoff `numeric(1)` Minimum reference retention time
 #'   considered for final compound association.
 #' @param rg `numeric(6)` Parameters of the piecewise
@@ -47,15 +47,15 @@
 #' @param minIon `numeric(1)` Minimum fraction of reference MS2
 #'   fragment ions matched in the target spectrum.
 #'   Default is 0.02.
-#' @param polarity_ft `integer(1)` Reference FTMS ionization
+#' @param polarity_ref `integer(1)` Reference ionization
 #'   mode: 0 for negative and 1 for positive.
-#' @param polarity_qtof `integer(1)` Target QTOF ionization
+#' @param polarity_target `integer(1)` Target ionization
 #'   mode: 0 for negative and 1 for positive.
-#' @param spectrum_type_FT `character(1)` Spectrum type used for
-#'   FTMS MS2 matching. Required if the FTMS database contains a
+#' @param spectrum_type_ref `character(1)` Spectrum type used for
+#'   reference MS2 matching. Required if the reference database contains a
 #'   `spectrum_type` column; otherwise ignored.
-#' @param spectrum_type_QTOF `character(1)` Spectrum type used for
-#'   QTOF MS2 matching. Required if the QTOF database contains a
+#' @param spectrum_type_target `character(1)` Spectrum type used for
+#'   target MS2 matching. Required if the target database contains a
 #'   `spectrum_type` column; otherwise ignored.
 #' @param fragment_resolution `character(1)` Fragment mass
 #'   resolution used for spectral matching: `"unit"` or `"high"`.
@@ -84,28 +84,28 @@
 #' of reference and target compound and experiment accessions is
 #' not already present. Existing associations are not replaced.
 #'
-#' @seealso [Aligning_FT_QTOF_SQL()]
+#' @seealso [Aligning_CrossDB_SQL()]
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
-#' @export
 
-FillAssocFTnQTOFn_SQL <- function(
-    FT_con,
-    QTOF_con,
+fill_alignment_assoc <- function(
+    ref_con,
+    target_con,
     Assoc,
-    FT_expnr,
-    QTOF_expnr,
+    ref_expnr,
+    target_expnr,
     cutoff,
     rg,
     lc.err,
     err,
     minIon = 0.02,
-    polarity_ft = 0,
-    polarity_qtof = 0,
-    spectrum_type_FT = NULL,
-    spectrum_type_QTOF = NULL,
+    polarity_ref = 0,
+    polarity_target = 0,
+    spectrum_type_ref = NULL,
+    spectrum_type_target = NULL,
     fragment_resolution = c("unit", "high"),
-    tol = 0.01
+    tol = 0.01,
+    final_spectral_matching = TRUE
 ) {
   
   fragment_resolution <- match.arg(fragment_resolution)
@@ -114,53 +114,56 @@ FillAssocFTnQTOFn_SQL <- function(
   Assoc <- load_assoc(Assoc)$Assoc_df
   
   # Load compounds
-  ft.exp <- load_alignment_compounds(
-    FT_con, FT_expnr
+  ref.exp <- load_alignment_compounds(
+    ref_con, ref_expnr
   )
   
-  syn.exp <- load_alignment_compounds(
-    QTOF_con, QTOF_expnr
+  target.exp <- load_alignment_compounds(
+    target_con, target_expnr
   )
   
-  if (nrow(ft.exp) == 0L ||
-      nrow(syn.exp) == 0L) {
+  if (nrow(ref.exp) == 0L ||
+      nrow(target.exp) == 0L) {
     
     warning("One or both experiments contain no compounds.")
     
     return(Assoc)
   }
   
-  # Load MS2 fragment ions
-  ms2_ft <- load_alignment_ms2(
-    con = FT_con,
-    expnr = FT_expnr,
-    polarity = polarity_ft,
-    spectrum_type = spectrum_type_FT
-  )
-  
-  ms2_qtof <- load_alignment_ms2(
-    con = QTOF_con,
-    expnr = QTOF_expnr,
-    polarity = polarity_qtof,
-    spectrum_type = spectrum_type_QTOF
-  )
-  
-  # Check availability of spectra
-  if (length(ms2_ft) == 0L ||
-      length(ms2_qtof) == 0L) {
+  # Load MS2 fragment ions if required
+  if (final_spectral_matching) {
     
-    warning("No MS2 spectra found in one or both experiments.")
+    ms2_ref <- load_alignment_ms2(
+      con = ref_con,
+      expnr = ref_expnr,
+      polarity = polarity_ref,
+      spectrum_type = spectrum_type_ref
+    )
     
-    return(Assoc)
+    ms2_target <- load_alignment_ms2(
+      con = target_con,
+      expnr = target_expnr,
+      polarity = polarity_target,
+      spectrum_type = spectrum_type_target
+    )
+    
+    if (length(ms2_ref) == 0L ||
+        length(ms2_target) == 0L) {
+      
+      warning("No MS2 spectra found in one or both experiments.")
+      
+      return(Assoc)
+    }
   }
   
-  # Precursor mass correction for ionization mode
-  mass_shift <- (polarity_qtof - polarity_ft) * 2.014553
   
-  # Loop over reference FT compounds
-  for (i in seq_len(nrow(ft.exp))) {
+  # Precursor mass correction for ionization mode
+  mass_shift <- (polarity_target - polarity_ref) * 2.014553
+  
+  # Loop over reference compounds
+  for (i in seq_len(nrow(ref.exp))) {
     
-    ref <- ft.exp[i, , drop = FALSE]
+    ref <- ref.exp[i, , drop = FALSE]
     
     # Exclude compounds below retention time cutoff
     if (is.na(ref$retention_time) ||
@@ -168,11 +171,14 @@ FillAssocFTnQTOFn_SQL <- function(
       next
     }
     
-    # Retrieve reference fragment ions
-    ref_peaks <- ms2_ft[[as.character(ref$compound_id)]]
-    
-    if (length(ref_peaks) == 0L) {
-      next
+    # Retrieve reference fragment ions if required
+    if (final_spectral_matching) {
+      
+      ref_peaks <- ms2_ref[[as.character(ref$compound_id)]]
+      
+      if (length(ref_peaks) == 0L) {
+        next
+      }
     }
     
     # Select candidates based on precursor mass
@@ -180,7 +186,7 @@ FillAssocFTnQTOFn_SQL <- function(
     candidates <- find_alignment_candidates(
       mass_ref = ref$mass_measured,
       rt_ref = ref$retention_time,
-      target = syn.exp,
+      target = target.exp,
       err = err,
       lc.err = lc.err,
       rg = rg,
@@ -191,47 +197,62 @@ FillAssocFTnQTOFn_SQL <- function(
       next
     }
     
-    # Calculate spectral matching ratios
-    candidates$matching_ratio <- vapply(
-      candidates$compound_id,
-      function(id) {
-        
-        match_alignment_fragments(
-          ref_peaks = ref_peaks,
-          target_peaks = ms2_qtof[[as.character(id)]],
-          polarity_ref = polarity_ft,
-          polarity_target = polarity_qtof,
-          fragment_resolution = fragment_resolution,
-          tol = tol
-        )
-      },
-      numeric(1)
-    )
-    
-    # Retain candidates supported by MS2 similarity
-    candidates <- candidates[
-      which(
-        !is.na(candidates$matching_ratio) &
-          candidates$matching_ratio >= minIon
-      ),
-      ,
-      drop = FALSE
-    ]
-    
-    if (nrow(candidates) == 0L) {
-      next
+    if (final_spectral_matching) {
+      
+      # Calculate spectral matching ratios
+      candidates$matching_ratio <- vapply(
+        candidates$compound_id,
+        function(id) {
+          
+          match_alignment_fragments(
+            ref_peaks = ref_peaks,
+            target_peaks = ms2_target[[as.character(id)]],
+            polarity_ref = polarity_ref,
+            polarity_target = polarity_target,
+            fragment_resolution = fragment_resolution,
+            tol = tol
+          )
+        },
+        numeric(1)
+      )
+      
+      # Retain candidates supported by MS2 similarity
+      candidates <- candidates[
+        which(
+          !is.na(candidates$matching_ratio) &
+            candidates$matching_ratio >= minIon
+        ),
+        ,
+        drop = FALSE
+      ]
+      
+      if (nrow(candidates) == 0L) {
+        next
+      }
+      
+      # Rank candidates using RT, MS2 similarity and precursor mass
+      candidates <- candidates[
+        order(
+          candidates$rt_error,
+          -candidates$matching_ratio,
+          candidates$mz_error
+        ),
+        ,
+        drop = FALSE
+      ]
+      
+    } else {
+      
+      # Rank candidates using RT and precursor mass only
+      candidates <- candidates[
+        order(
+          candidates$rt_error,
+          candidates$mz_error
+        ),
+        ,
+        drop = FALSE
+      ]
     }
-    
-    # Rank candidates
-    candidates <- candidates[
-      order(
-        candidates$rt_error,
-        -candidates$matching_ratio,
-        candidates$mz_error
-      ),
-      ,
-      drop = FALSE
-    ]
     
     # Select best candidate
     target <- candidates[1, , drop = FALSE]

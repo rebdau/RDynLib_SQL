@@ -138,9 +138,7 @@ keys are not added again. Repeated alignment with different
 parameters may therefore accumulate alternative associations.
 }
 \seealso{
-\code{\link[=Aligning_FT_QTOF_SQL]{Aligning_FT_QTOF_SQL()}}, \code{\link[=Aligning_FTn_FTp_SQL]{Aligning_FTn_FTp_SQL()}},
-\code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}, \code{\link[=match_FTexp_SQL]{match_FTexp_SQL()}},
-\code{\link[=FillAssocExp_SQL]{FillAssocExp_SQL()}}
+\code{\link[=Aligning_CrossDB_SQL]{Aligning_CrossDB_SQL()}}, \code{\link[=getAlignedCompounds]{getAlignedCompounds()}}
 }
 \author{
 Rebecca Dauwe, Ahlam Mentag

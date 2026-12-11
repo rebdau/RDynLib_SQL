@@ -95,9 +95,7 @@
 #'   \item{target_mode}{Target ionization mode.}
 #' }
 #'
-#' @seealso [Aligning_FT_QTOF_SQL()], [Aligning_FTn_FTp_SQL()],
-#'   [Aligning_General_SQL()], [match_FTexp_SQL()],
-#'   [FillAssocExp_SQL()]
+#' @seealso [Aligning_CrossDB_SQL()], [getAlignedCompounds()]
 #'
 #' @importFrom DBI dbConnect dbDisconnect dbGetQuery
 #' @importFrom RSQLite SQLite
@@ -295,11 +293,11 @@ Aligning_Exp_SQL <- function(
   
   
   # Initial LC alignment
-  LCal <- Aligning_General_SQL(
-    FT_con = con,
-    QTOF_con = con,
-    FT_expnr = ref_expnr,
-    QTOF_expnr = target_expnr,
+  LCal <- align_initial_candidates_SQL(
+    ref_con = con,
+    target_con = con,
+    ref_expnr = ref_expnr,
+    target_expnr = target_expnr,
     err = err,
     t.ini = t.ini
   )

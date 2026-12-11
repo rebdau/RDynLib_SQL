@@ -42,7 +42,7 @@
 #' @export
 RegressionPie_LCalign_SQL <- function(LCal, startpoint = 1) {
   
-  x <- as.numeric(LCal[, 2])  # FT retention times
+  x <- as.numeric(LCal[, 2])  # Reference retention times
   y <- as.numeric(LCal[, 4])  # Target retention times
   
   # Remove NA

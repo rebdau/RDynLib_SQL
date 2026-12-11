@@ -33,10 +33,10 @@
 #' retention-time regression. These operations are performed
 #' in subsequent alignment steps.
 #'
-#' @param FT_con A DBI connection to the reference SQLite database.
-#' @param QTOF_con A DBI connection to the target SQLite database.
-#' @param FT_expnr Reference experiment identifier (`expid`).
-#' @param QTOF_expnr Target experiment identifier (`expid`).
+#' @param ref_con A DBI connection to the reference SQLite database.
+#' @param target_con A DBI connection to the target SQLite database.
+#' @param ref_expnr Reference experiment identifier (`expid`).
+#' @param target_expnr Target experiment identifier (`expid`).
 #' @param err `numeric(1)` Absolute precursor m/z matching
 #'   tolerance in Da.
 #' @param t.ini `integer(1)` Number of neighboring reference
@@ -56,29 +56,27 @@
 #' A compound pair may occur multiple times if selected in
 #' successive local alignment windows.
 #'
-#' @seealso [Aligning_FT_QTOF_SQL()], [Aligning_FTn_FTp_SQL()],
-#'   [Aligning_Exp_SQL()]
+#' @seealso [Aligning_CrossDB_SQL()], [Aligning_Exp_SQL()]
 #'
 #' @importFrom DBI dbGetQuery
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
-#' @export
-Aligning_General_SQL <- function(
-    FT_con,
-    QTOF_con,
-    FT_expnr,
-    QTOF_expnr,
+align_initial_candidates_SQL <- function(
+    ref_con,
+    target_con,
+    ref_expnr,
+    target_expnr,
     err,
     t.ini
 ) {
   
   # Retrieve experiment polarities
-  polarity_ft <- get_experiment_polarity(
-    FT_con, FT_expnr
+  polarity_ref <- get_experiment_polarity(
+    ref_con, ref_expnr
   )
   
-  polarity_qtof <- get_experiment_polarity(
-    QTOF_con, QTOF_expnr
+  polarity_target <- get_experiment_polarity(
+    target_con, target_expnr
   )
   
   # SQL query for compounds with fragmentation spectra
@@ -101,77 +99,77 @@ Aligning_General_SQL <- function(
   "
   
   # Load reference compounds
-  ft.exp <- DBI::dbGetQuery(
-    FT_con,
+  ref.exp <- DBI::dbGetQuery(
+    ref_con,
     query,
-    params = list(as.character(FT_expnr))
+    params = list(as.character(ref_expnr))
   )
   
   # Load target compounds
-  syn.exp <- DBI::dbGetQuery(
-    QTOF_con,
+  target.exp <- DBI::dbGetQuery(
+    target_con,
     query,
-    params = list(as.character(QTOF_expnr))
+    params = list(as.character(target_expnr))
   )
   
   # Remove compounds with invalid mass or retention time
-  ft.exp <- ft.exp[
-    is.finite(ft.exp$mass_measured) &
-      is.finite(ft.exp$retention_time),
+  ref.exp <- ref.exp[
+    is.finite(ref.exp$mass_measured) &
+      is.finite(ref.exp$retention_time),
     ,
     drop = FALSE
   ]
   
-  syn.exp <- syn.exp[
-    is.finite(syn.exp$mass_measured) &
-      is.finite(syn.exp$retention_time),
+  target.exp <- target.exp[
+    is.finite(target.exp$mass_measured) &
+      is.finite(target.exp$retention_time),
     ,
     drop = FALSE
   ]
   
   # Check availability of compounds
-  if (nrow(ft.exp) < 2L ||
-      nrow(syn.exp) == 0L) {
+  if (nrow(ref.exp) < 2L ||
+      nrow(target.exp) == 0L) {
     
     stop("Insufficient compounds for local alignment.")
   }
   
   # Order reference compounds by retention time
-  ft.exp.o <- ft.exp[
-    order(ft.exp$retention_time),
+  ref.exp.o <- ref.exp[
+    order(ref.exp$retention_time),
     ,
     drop = FALSE
   ]
   
   # Determine central compound
-  reg <- nrow(ft.exp.o)
+  reg <- nrow(ref.exp.o)
   
   if (reg %% 2 != 0) {
     reg <- reg - 1
   }
   
-  COMPID <- ft.exp.o[reg / 2, "compound_id"]
+  COMPID <- ref.exp.o[reg / 2, "compound_id"]
   
   # Construct local shortlist
-  ft.sh <- Make_loc_shortlist(
-    COMPID, reg, ft.exp
+  ref.sh <- Make_loc_shortlist(
+    COMPID, reg, ref.exp
   )
   
   # Calculate precursor mass difference between polarities
-  mass_shift <- (polarity_qtof - polarity_ft) * 2.014553
+  mass_shift <- (polarity_target - polarity_ref) * 2.014553
   
   # Convert target precursor masses to reference polarity
-  syn.exp$mass_measured <-
-    syn.exp$mass_measured - mass_shift
+  target.exp$mass_measured <-
+    target.exp$mass_measured - mass_shift
   
   # Remove reference compounds without candidate matches
-  ft.sh <- Remov_empties(
-    err, syn.exp, ft.sh, reg
+  ref.sh <- Remov_empties(
+    err, target.exp, ref.sh, reg
   )
   
-  if (nrow(ft.sh) < t.ini) {
+  if (nrow(ref.sh) < t.ini) {
     stop(
-      "Only ", nrow(ft.sh),
+      "Only ", nrow(ref.sh),
       " reference compounds remain after precursor mass filtering, ",
       "but t.ini = ", t.ini, "."
     )
@@ -179,7 +177,7 @@ Aligning_General_SQL <- function(
   
   # Perform local alignment
   LCal <- LCalign(
-    err, t.ini, syn.exp, ft.sh
+    err, t.ini, target.exp, ref.sh
   )
   
   # Restore original target precursor masses

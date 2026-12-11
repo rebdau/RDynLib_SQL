@@ -1,4 +1,4 @@
-#' Filter locally aligned FTMS and QTOF compounds by MS2 matching
+#' Filter locally aligned compounds by MS2 matching
 #'
 #' Filters candidate compound pairs obtained by initial local
 #' alignment according to their MS2 fragment matching ratio.
@@ -10,8 +10,8 @@
 #' and target experiments according to their ionization modes
 #' and spectrum types.
 #'
-#' Spectral matching is based on the fraction of reference FTMS
-#' fragment ions also found in the target QTOF spectrum.
+#' Spectral matching is based on the fraction of reference
+#' fragment ions also found in the target spectrum.
 #' Additional target fragment ions do not penalize the matching
 #' ratio.
 #'
@@ -32,25 +32,25 @@
 #' a matching ratio below `minPeaks` are discarded.
 #'
 #' @param LCal Matrix or data.frame containing candidate compound
-#'   pairs returned by [Aligning_General_SQL()].
-#' @param FT_con A DBI connection to the reference FTMS SQLite
+#'   pairs returned by [align_initial_candidates_SQL()].
+#' @param ref_con A DBI connection to the reference SQLite
 #'   database.
-#' @param QTOF_con A DBI connection to the target QTOF SQLite
+#' @param target_con A DBI connection to the target SQLite
 #'   database.
-#' @param FT_expnr Reference FTMS experiment identifier (`expid`).
-#' @param QTOF_expnr Target QTOF experiment identifier (`expid`).
-#' @param polarity_ft `integer(1)` Reference FTMS ionization
+#' @param ref_expnr Reference experiment identifier (`expid`).
+#' @param target_expnr Target experiment identifier (`expid`).
+#' @param polarity_ref `integer(1)` Reference ionization
 #'   mode: 0 for negative and 1 for positive.
-#' @param polarity_qtof `integer(1)` Target QTOF ionization
+#' @param polarity_target `integer(1)` Target ionization
 #'   mode: 0 for negative and 1 for positive.
 #' @param minPeaks `numeric(1)` Minimum fraction of reference
 #'   MS2 fragment ions matched in the target spectrum.
 #'   Default is 0.6.
-#' @param spectrum_type_FT `character(1)` Spectrum type used for
-#'   FTMS MS2 matching. Required if the FTMS database contains a
+#' @param spectrum_type_ref `character(1)` Spectrum type used for
+#'   ref MS2 matching. Required if the ref database contains a
 #'   `spectrum_type` column; otherwise ignored.
-#' @param spectrum_type_QTOF `character(1)` Spectrum type used for
-#'   QTOF MS2 matching. Required if the QTOF database contains a
+#' @param spectrum_type_target `character(1)` Spectrum type used for
+#'   target MS2 matching. Required if the target database contains a
 #'   `spectrum_type` column; otherwise ignored.
 #' @param fragment_resolution `character(1)` Fragment mass
 #'   resolution used for spectral matching: `"unit"` or `"high"`.
@@ -61,22 +61,21 @@
 #' @return A filtered version of `LCal` containing unique candidate
 #'   compound pairs satisfying the spectral matching criterion.
 #'
-#' @seealso [Aligning_General_SQL()], [Aligning_FT_QTOF_SQL()],
-#'   [FillAssocFTnQTOFn_SQL()]
+#' @seealso [align_initial_candidates_SQL()],
+#'   [Aligning_CrossDB_SQL()]
 #'
 #' @author Rebecca Dauwe, Ahlam Mentag
-#' @export
-matchFTSyn_SQL <- function(
+match_alignment_MS2 <- function(
     LCal,
-    FT_con,
-    QTOF_con,
-    FT_expnr,
-    QTOF_expnr,
-    polarity_ft = 0,
-    polarity_qtof = 0,
+    ref_con,
+    target_con,
+    ref_expnr,
+    target_expnr,
+    polarity_ref = 0,
+    polarity_target = 0,
     minPeaks = 0.6,
-    spectrum_type_FT = NULL,
-    spectrum_type_QTOF = NULL,
+    spectrum_type_ref = NULL,
+    spectrum_type_target = NULL,
     fragment_resolution = c("unit", "high"),
     tol = 0.01
 ) {
@@ -88,25 +87,25 @@ matchFTSyn_SQL <- function(
     return(LCal)
   }
   
-  # Load FT MS2 fragment ions
-  ms2_ft <- load_alignment_ms2(
-    con = FT_con,
-    expnr = FT_expnr,
-    polarity = polarity_ft,
-    spectrum_type = spectrum_type_FT
+  # Load ref MS2 fragment ions
+  ms2_ref <- load_alignment_ms2(
+    con = ref_con,
+    expnr = ref_expnr,
+    polarity = polarity_ref,
+    spectrum_type = spectrum_type_ref
   )
   
-  # Load QTOF MS2 fragment ions
-  ms2_qtof <- load_alignment_ms2(
-    con = QTOF_con,
-    expnr = QTOF_expnr,
-    polarity = polarity_qtof,
-    spectrum_type = spectrum_type_QTOF
+  # Load target MS2 fragment ions
+  ms2_target <- load_alignment_ms2(
+    con = target_con,
+    expnr = target_expnr,
+    polarity = polarity_target,
+    spectrum_type = spectrum_type_target
   )
   
   # Check availability of spectra
-  if (length(ms2_ft) == 0L ||
-      length(ms2_qtof) == 0L) {
+  if (length(ms2_ref) == 0L ||
+      length(ms2_target) == 0L) {
     
     warning("No MS2 spectra found in one or both experiments.")
     
@@ -118,14 +117,14 @@ matchFTSyn_SQL <- function(
   
   for (i in seq_len(nrow(LCal))) {
     
-    ft_id <- as.character(LCal[i, 1])
-    qtof_id <- as.character(LCal[i, 7])
+    ref_id <- as.character(LCal[i, 1])
+    target_id <- as.character(LCal[i, 7])
     
     ratios[i] <- match_alignment_fragments(
-      ref_peaks = ms2_ft[[ft_id]],
-      target_peaks = ms2_qtof[[qtof_id]],
-      polarity_ref = polarity_ft,
-      polarity_target = polarity_qtof,
+      ref_peaks = ms2_ref[[ref_id]],
+      target_peaks = ms2_target[[target_id]],
+      polarity_ref = polarity_ref,
+      polarity_target = polarity_target,
       fragment_resolution = fragment_resolution,
       tol = tol
     )

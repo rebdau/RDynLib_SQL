@@ -19,7 +19,7 @@ match_FTexp_SQL(
 }
 \arguments{
 \item{LCal}{Data frame containing candidate compound pairs
-returned by Aligning_General_SQL().}
+returned by align_initial_candidates_SQL().}
 
 \item{con}{A DBI connection to a DynLib SQLite database.}
 
@@ -87,7 +87,7 @@ The retained candidate pairs are subsequently used to establish
 the retention-time regression model.
 }
 \seealso{
-\code{\link[=Aligning_General_SQL]{Aligning_General_SQL()}}, \code{\link[=Aligning_Exp_SQL]{Aligning_Exp_SQL()}},
+\code{\link[=Aligning_Exp_SQL]{Aligning_Exp_SQL()}},
 \code{\link[=FillAssocExp_SQL]{FillAssocExp_SQL()}}
 }
 \author{
