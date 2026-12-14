@@ -65,7 +65,7 @@ We first specify the paths to the downloaded databases.
 #| warning: false
 
 # Directory containing the downloaded databases
-destdir <- here::here("data")
+destdir <- here::here("data/new_compid")
 
 # Maize reference databases
 maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
@@ -945,11 +945,11 @@ get_expid(flax_ftneg)
 Here, we export the `pseudo_MS2` spectra of experiment 266 for spectral similarity searching against public MS/MS spectral libraries.
 
 ```{r}
-ft_pseudoMS2 <- here("data", "ft_pseudo_MS2_MS2.mgf")
+ft_pseudoMS2 <- here("data","new_compid", "ft_pseudo_MS2_MS2.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_ftneg,
-    expid = 266,
+    expid = 1,
     spectrum_type = "pseudo_MS2",
     ms_level = 2,
     output_file = ft_pseudoMS2
@@ -981,13 +981,13 @@ for (i in seq_len(nrow(type.level))) {
         level <- colnames(type.level)[j]
 
         output <- here(
-            "data",
+            "data", "new_compid",
             paste0("ft_", type, "_MS", level, ".mgf")
         )
 
         sql_to_mgf(
             sqlite_path = flax_ftneg,
-            expid = 266,
+            expid = 1,
             spectrum_type = type,
             ms_level = as.integer(level),
             output_file = output
@@ -999,7 +999,7 @@ for (i in seq_len(nrow(type.level))) {
 Alternatively, `sql_to_mgf()` allows multiple spectrum types, MS levels and experiments to be exported into a single MGF file. Setting `expid = NULL` includes all available experiments.
 
 ```{r}
-ft_multi <- here("data", "ft_multi_exp_types.mgf")
+ft_multi <- here("data", "new_compid", "ft_multi_exp_types.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_ftneg,
@@ -1020,22 +1020,22 @@ get_expid(flax_qtofneg)
 
 ```{r}
 # Export all_energies spectra
-qt_assembled <- here("data", "qt_assembled.mgf")
+qt_assembled <- here("data", "new_compid", "qt_assembled.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_qtofneg,
-    expid = 52,
+    expid = 1,
     spectrum_type = "all_energies",
     ms_level = 2,
     output_file = qt_assembled
 )
 
 # Export same_energy spectra
-qt_single_energy <- here("data", "qt_same_energy.mgf")
+qt_single_energy <- here("data", "new_compid", "qt_same_energy.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_qtofneg,
-    expid = 52,
+    expid = 1,
     spectrum_type = "same_energy",
     ms_level = 2,
     output_file = qt_single_energy
@@ -1083,7 +1083,7 @@ We first import the GNPS spectral matching results obtained with the FTneg `pseu
 
 ```{r}
 gnps_matches <- read_tsv(
-    here("data", "matches_gnps_ft_pseudo.tsv"),
+    here("data", "new_compid", "matches_gnps_ft_pseudo.tsv"),
     show_col_types = FALSE
 )
 
@@ -1160,7 +1160,7 @@ To evaluate the contribution of the `pseudo_MS2` representation to spectral simi
 
 ```{r}
 gnps_matches2 <- read_tsv(
-    here("data", "ftms_indivi_MS2_tsv.tsv"),
+    here("data", "new_compid","ftms_indivi_MS2_tsv.tsv"),
     show_col_types = FALSE
 )
 
@@ -1224,7 +1224,7 @@ We apply the same procedure to the GNPS spectral matching results obtained with 
 
 ```{r}
 gnps_qt_all_matches <- read_tsv(
-    here("data", "qtof_merged_gnps.tsv"),
+    here("data", "new_compid", "qtof_merged_gnps.tsv"),
     show_col_types = FALSE
 )
 
@@ -1286,7 +1286,7 @@ length(flax_qtneg_compounds_gnpsmatch_all)
 
 ```{r}
 gnps_qt_same_matches <- read_tsv(
-    here("data", "qtof_same_gnps.tsv"),
+    here("data", "new_compid", "qtof_same_gnps.tsv"),
     show_col_types = FALSE
 )
 

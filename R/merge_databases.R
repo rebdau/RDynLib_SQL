@@ -366,15 +366,25 @@ merge_databases <- function(
           info_add
         )
         
+        table_key <- tolower(tbl_name)
+        column_key <- tolower(col)
+        
+        # Apply DynLib constraints even if an input uses a legacy schema.
+        requires_not_null <- table_key == "annotation_history" &&
+          column_key %in% c("compound_id", "date")
+        requires_unique <- (table_key == "experiment" &&
+                              column_key == "experiment_accession") ||
+          (table_key == "ms_compound" && column_key == "compound_accession")
+        
+        input_pk_not_null <- any(vapply(list(info_main, info_add), function(info) {
+          any(info$name == col & info$pk > 0L & info$notnull == 1L)
+        }, logical(1)))
+        
         paste(
-          DBI::dbQuoteIdentifier(
-            con_out,
-            col
-          ),
+          DBI::dbQuoteIdentifier(con_out, col),
           type,
-          if (any(vapply(list(info_main, info_add), function(info) {
-            any(info$name == col & info$pk > 0L & info$notnull == 1L)
-          }, logical(1)))) "NOT NULL" else ""
+          if (requires_not_null || input_pk_not_null) "NOT NULL" else "",
+          if (requires_unique) "UNIQUE" else ""
         )
       },
       character(1)
@@ -966,13 +976,6 @@ merge_databases <- function(
     "Database merge completed.\n",
     "Output: ",
     output_db,
-    "\n",
-    "ADD RT conversion: ",
-    ifelse(
-      convert_add_rt,
-      "seconds -> minutes",
-      "none"
-    ),
     "\n",
     "========================================\n",
     sep = ""
