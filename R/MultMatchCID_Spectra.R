@@ -1,4 +1,3 @@
-
 #' @title Match spectra of a compound against a DynLib spectral database
 #'
 #' @description
@@ -158,7 +157,6 @@
 #' @author Ahlam Mentag, Rebecca Dauwe, Johannes Rainer
 #'
 #' @export
-
 MultMatchCID_Spectra <- function(
     spectra_db,
     compound_id,
@@ -178,7 +176,6 @@ MultMatchCID_Spectra <- function(
 ) {
   
   fragments_resolution <- match.arg(fragments_resolution)
-  
   
   # Query spectra
   
@@ -200,7 +197,6 @@ MultMatchCID_Spectra <- function(
   if (length(query_sps) == 0)
     stop("Compound not found with given polarity.")
   
-  
   # Detect spectrum type column
   
   spectrum_col <- intersect(
@@ -214,20 +210,10 @@ MultMatchCID_Spectra <- function(
     NULL
   }
   
-  
-  vars_keep <- c(
-    "compound_id", "polarity", "msLevel", "name",
-    "rtime", "precursorMz", "expid", "retention_time"
-  )
-  
-  if (!is.null(spectrum_col))
-    vars_keep <- c(spectrum_col, vars_keep)
-  
-  query_sps <- selectSpectraVariables(
-    query_sps,
-    vars_keep
-  )
-  
+  # Preserve peak arrays explicitly for both query and target spectra.
+  # Some backends omit mz and intensity from spectraVariables() by default.
+  vars_keep <- unique(c(query_meta_cols, "dataStorage", "mz", "intensity"))
+  query_sps <- selectSpectraVariables(query_sps, vars_keep)
   
   # Spectrum type filter applied to all spectra of the compound,
   # regardless of MS level
@@ -261,10 +247,8 @@ MultMatchCID_Spectra <- function(
     }
   }
   
-  
   if (length(query_sps) == 0)
     stop("No query spectra left after spectrum_type filtering.")
-  
   
   # Apply minimum number of fragment ions filter to query spectra
   
@@ -280,7 +264,6 @@ MultMatchCID_Spectra <- function(
   
   if (length(query_sps) == 0)
     stop("No query spectra left after minIons filtering.")
-  
   
   # Select query MS level
   
@@ -312,7 +295,6 @@ MultMatchCID_Spectra <- function(
     }
   }
   
-  
   if (!all(ms_level_query %in% available_ms_query)) {
     
     stop(sprintf(
@@ -321,14 +303,12 @@ MultMatchCID_Spectra <- function(
     ))
   }
   
-  
   query_sps <- query_sps[
     msLevel(query_sps) %in% ms_level_query
   ]
   
   if (length(query_sps) == 0)
     stop("No query spectra left after ms_level_query filtering.")
-  
   
   n_query <- length(query_sps)
   query_ms_levels <- msLevel(query_sps)
@@ -342,7 +322,6 @@ MultMatchCID_Spectra <- function(
       collapse = ", "
     )
   ))
-  
   
   # Target spectra
   
@@ -359,7 +338,6 @@ MultMatchCID_Spectra <- function(
     target_meta_cols
   )
   
-  
   # Keep target spectra with the requested polarity and a valid name
   
   target_filter <-
@@ -367,7 +345,6 @@ MultMatchCID_Spectra <- function(
     !is.na(meta_target$name) &
     meta_target$name != "" &
     !grepl("^!", meta_target$name)
-  
   
   # Exclude spectra from the query compound itself to avoid
   # trivial self-matches with a score of 1
@@ -382,23 +359,9 @@ MultMatchCID_Spectra <- function(
       )
   }
   
-  
   target_sps_all <- spectra_db[target_filter]
   
-  
-  vars_keep_t <- c(
-    "compound_id", "polarity", "msLevel", "rtime",
-    "name", "precursorMz", "expid", "retention_time"
-  )
-  
-  if (!is.null(spectrum_col))
-    vars_keep_t <- c(spectrum_col, vars_keep_t)
-  
-  target_sps_all <- selectSpectraVariables(
-    target_sps_all,
-    vars_keep_t
-  )
-  
+  target_sps_all <- selectSpectraVariables(target_sps_all, vars_keep)
   
   # Apply spectrum type filter to target spectra
   
@@ -441,7 +404,6 @@ MultMatchCID_Spectra <- function(
     ]
   }
   
-  
   # Apply minimum number of fragment ions filter to target spectra
   
   target_sps_all <- target_sps_all[
@@ -454,7 +416,6 @@ MultMatchCID_Spectra <- function(
   
   if (length(target_sps_all) == 0)
     return("No target spectra left after filtering.")
-  
   
   # Select target MS level
   
@@ -489,15 +450,20 @@ MultMatchCID_Spectra <- function(
     }
   }
   
+  # Keep the requested comparison mode even if a target level is absent.
+  ms_target_fixed <- !setequal(ms_level_target, ms_level_query)
+  if (anyNA(ms_level_target))
+    stop("Target MS levels must be numeric and non-missing.")
   
-  if (!all(ms_level_target %in% available_ms_target)) {
-    
-    stop(sprintf(
-      "Invalid target MS level(s). Available MS levels: %s",
-      paste(available_ms_target, collapse = ", ")
-    ))
-  }
-  
+  unavailable <- setdiff(ms_level_target, available_ms_target)
+  ms_level_target <- intersect(ms_level_target, available_ms_target)
+  if (!length(ms_level_target))
+    stop(sprintf("No requested target MS level remains. Available levels: %s",
+                 paste(available_ms_target, collapse = ", ")))
+  if (length(unavailable))
+    warning(sprintf("Skipping unavailable target MS level(s) %s. Using %s.",
+                    paste(unavailable, collapse = ", "),
+                    paste(ms_level_target, collapse = ", ")), call. = FALSE)
   
   target_sps_all <- target_sps_all[
     msLevel(target_sps_all) %in% ms_level_target
@@ -506,14 +472,7 @@ MultMatchCID_Spectra <- function(
   if (length(target_sps_all) == 0)
     return("No target spectra left after ms_level_target filtering.")
   
-  
   target_ms_levels_all <- msLevel(target_sps_all)
-  
-  ms_target_fixed <- !setequal(
-    ms_level_target,
-    ms_level_query
-  )
-  
   
   # Spectral matching
   
@@ -523,7 +482,6 @@ MultMatchCID_Spectra <- function(
     
     q_sp <- query_sps[i]
     q_ms <- query_ms_levels[i]
-    
     
     # If target MS levels were explicitly set to different levels,
     # use all selected target spectra. Otherwise, compare spectra
@@ -540,7 +498,6 @@ MultMatchCID_Spectra <- function(
       ]
     }
     
-    
     if (length(target_sps) == 0) {
       
       message(sprintf(
@@ -550,7 +507,6 @@ MultMatchCID_Spectra <- function(
       
       next
     }
-    
     
     # Unit-resolution spectral matching
     
@@ -573,7 +529,6 @@ MultMatchCID_Spectra <- function(
         param = param
       )
       
-      
       # High-resolution spectral matching
       
     } else {
@@ -595,7 +550,6 @@ MultMatchCID_Spectra <- function(
       )
     }
     
-    
     # Extract and filter matching results
     
     df_i <- as.data.frame(
@@ -604,7 +558,6 @@ MultMatchCID_Spectra <- function(
     
     if (nrow(df_i) == 0)
       next
-    
     
     # Retain matches above the similarity threshold
     
@@ -618,18 +571,16 @@ MultMatchCID_Spectra <- function(
     if (nrow(df_i) == 0)
       next
     
-    
     # Retain matches with the required minimum number of matched ions
     
     df_i <- df_i[
-      df_i$matched_peaks_count >= minIons,
+      !is.na(df_i$matched_peaks_count) & df_i$matched_peaks_count >= minIons,
       ,
       drop = FALSE
     ]
     
     if (nrow(df_i) == 0)
       next
-    
     
     # Add query and matching information
     
@@ -644,10 +595,8 @@ MultMatchCID_Spectra <- function(
     all_results[[length(all_results) + 1]] <- df_i
   }
   
-  
   if (length(all_results) == 0)
     return("No matches found for any MS level of this compound.")
-  
   
   # Combine matching results
   
@@ -655,7 +604,6 @@ MultMatchCID_Spectra <- function(
     rbind,
     all_results
   )
-  
   
   # Rename and add output variables
   
@@ -673,7 +621,6 @@ MultMatchCID_Spectra <- function(
   
   if ("msLevel" %in% colnames(df))
     df$query_msLevel <- df$msLevel
-  
   
   # Define output column order
   
@@ -704,13 +651,6 @@ MultMatchCID_Spectra <- function(
     drop = FALSE
   ]
   
-  
-  # Round similarity scores
-  
-  if ("DotIons" %in% colnames(df))
-    df$DotIons <- round(df$DotIons, 2)
-  
-  
   # Round precursor m/z values for unit-resolution matching
   
   if (fragments_resolution == "unit.resolution") {
@@ -727,7 +667,6 @@ MultMatchCID_Spectra <- function(
         2
       )
   }
-  
   
   rownames(df) <- NULL
   

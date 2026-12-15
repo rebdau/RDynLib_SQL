@@ -71,8 +71,8 @@ destdir <- here::here("data/new_compid")
 maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
 maize_qtofneg <- file.path(destdir, "maize_qtofneg.sqlite")
 
-# Flax reference database 
-hdg_ftneg     <- file.path(destdir, "hdg_ftneg.sqlite")
+#herbacetin compound
+hdg_ftneg <- here("data", "new_compid", "herba.sqlite")
 
 # Flax query databases
 flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
@@ -123,7 +123,7 @@ Here, to prepare the **reference library** for FTneg spectral matching, we exten
 As retention times are expressed in minutes in both databases, no retention time unit conversion is required (`convert_add_rt = FALSE`).
 
 ```{r}
-target_DL_FTneg <- here("data", "FTneg_maize_hdg.sqlite")
+target_DL_FTneg <- here("data", "ahlam", "FTneg_maize_hdg.sqlite")
 
 # Merge the databases if the merged database does not already exist
 if (!file.exists(target_DL_FTneg)) {
@@ -392,12 +392,17 @@ existing_matches <- DBI::dbGetQuery(
     )
 )
 
-existing_matches[, c(
+# Define the columns of interest
+cols <- c(
     "spectrum_id", "match_name", "match_compound_id",
     "match_precursor_mz", "match_score", "match_common",
     "match_mslevel", "match_spectrum_type"
-)]
+)
+
+# Display only the columns that exist in the database
+existing_matches[, intersect(cols, names(existing_matches)), drop = FALSE]
 ```
+
 
 We now store the selected spectral matches in the flax seed FTneg DynLib database, overwriting previously stored matches for the corresponding query spectra, if present.
 
@@ -421,6 +426,7 @@ DBI::dbGetQuery(
 # Reload the Spectra object from the updated DynLib database
 sp_ftflax <- sql_to_spectra(flax_ftneg)
 ```
+
 
 Note that storing spectral matching results does not modify the structural annotation of the query compounds. The stored matches provide evidence that can subsequently be considered when annotating compounds.
 
@@ -821,7 +827,7 @@ Following the procedure described for the FT-MS data, we store the selected spec
 query_ids <- unique(qtof_matches_samen_ind_sel$query_spectrum_id)
 
 # Store the selected matches
-add_spectral_matches(con_fqt, qtof_matches_samen_ind_sel)
+add_spectral_matches(con_fqt, qtof_matches_samen_ind_sel, con_mqtneg)
 
 # Verify the addition
 DBI::dbGetQuery(
@@ -1485,6 +1491,12 @@ flax_ftneg_compounds_DLmatch <- unique(na.omit(c(
     flax_ftneg_compounds_DLmatch_MS4MS3
 )))
 
+# QTOFneg: combine DynLib matches
+flax_qtofneg_compounds_DLmatch <- unique(na.omit(c(
+    flax_qtofneg_compounds_DLmatch_samen_ind,
+    flax_qtofneg_compounds_DLmatch_all_ind
+)))
+
 # FTneg: combine GNPS matches
 flax_ftneg_compounds_GNPSmatch <- union(
     flax_ftneg_compounds_GNPSmatch_PseudoMS2,
@@ -1661,14 +1673,13 @@ As `MultMatchCID_Spectra()` retrieves both query and target spectra from the sam
 As the retention times in both databases are expressed in minutes, no retention time conversion is required.
 
 ```{r}
-ftflax_maize_hdg_sql <- here("data", "ftflax_maize_hdg.sqlite")
+ftflax_maize_hdg_sql <- here("data", "new_compid", "ftflax_maize_hdg.sqlite")
 
 if (!file.exists(ftflax_maize_hdg_sql)) {
     merge_databases(
         main_db = target_DL_FTneg,
         add_db = flax_ftneg,
-        output_db = ftflax_maize_hdg_sql,
-        convert_add_rt = FALSE
+        output_db = ftflax_maize_hdg_sql
     )
 }
 
@@ -1688,16 +1699,16 @@ As internal compound IDs may be reassigned during database merging, we use the c
 ```{r}
 accession_to_compid(
     ftflax_maize_hdg_sql,
-    compound_accession = "101280"
+    old_compound_id = 243
 )
 ```
 
-The corresponding `compound_id` in the merged DynLib database is 88410.
+The corresponding `compound_id` in the merged DynLib database is 88284.
 
 We retrieve the compound information and the associated fragmentation spectrum metadata using `get_compound()` and `get_spectrum_id()`, respectively.
 
 ```{r}
-query_compound_id <- 88410
+query_compound_id <- 88284
 
 get_compound(ftflax_maize_hdg_sql, query_compound_id)
 
