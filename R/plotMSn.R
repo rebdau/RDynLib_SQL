@@ -8,9 +8,9 @@
 #' MS level.
 #'
 #' Spectra belonging to the same original experimental fragmentation
-#' tree are identified by a common MSntreeID, whereas spectra belonging
+#' tree are identified by a common msn_tree_id, whereas spectra belonging
 #' to the same representative or extended fragmentation tree are grouped
-#' by a common MergedMSntreeID.
+#' by a common merged_msn_tree_id.
 #'
 #' For spectra whose original fragmentation pathway can be reconstructed,
 #' the complete sequence of precursor m/z values is displayed in the
@@ -54,13 +54,13 @@
 #' incorporated during tree enrichment using \code{enrich_msntree()}.
 #' Pseudo-MS2 spectra are excluded.
 #'
-#' The MSntreeID preserves the association of each spectrum with its
-#' original experimental fragmentation tree, while the MergedMSntreeID
+#' The msn_tree_id preserves the association of each spectrum with its
+#' original experimental fragmentation tree, while the merged_msn_tree_id
 #' groups spectra belonging to the same representative or extended tree.
 #'
-#' Fragmentation paths are reconstructed using MSntreeID, acquisition
+#' Fragmentation paths are reconstructed using msn_tree_id, acquisition
 #' scan numbers, precursor scan numbers and data origin. A common
-#' MergedMSntreeID does not necessarily imply a common experimental
+#' merged_msn_tree_id does not necessarily imply a common experimental
 #' fragmentation pathway. Therefore, fragmentation paths are not
 #' inferred solely from membership in the same extended tree.
 #'
@@ -183,14 +183,14 @@ plotMSn <- function(sql_path,
     )
     
     # Reconstruct fragmentation path for connected spectra
-    if (!is.na(sp_selected_id$MSntreeID[i])) {
+    if (!is.na(sp_selected_id$msn_tree_id[i])) {
       
       while (sp_selected_id$ms_level[current] > 2) {
         
         # Identify parent spectrum
         parent <- which(
-          sp_selected_id$MSntreeID ==
-            sp_selected_id$MSntreeID[current] &
+          sp_selected_id$msn_tree_id ==
+            sp_selected_id$msn_tree_id[current] &
             sp_selected_id$dataOrigin ==
             sp_selected_id$dataOrigin[current] &
             sp_selected_id$acquisitionNum ==
