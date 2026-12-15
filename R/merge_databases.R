@@ -26,9 +26,10 @@
 #' @param output_db `Character(1)`. Path where the merged SQLite database
 #'   will be written.
 #'
-#' @param convert_add_rt `Logical(1)`. If `TRUE`, retention times
-#'   (`rtime` and `retention_time`) from `add_db` are converted from
-#'   seconds to minutes by dividing them by 60. Default is `FALSE`.
+#'
+#' @param database_name Optional name for the merged database. By default,
+#'   keep the name in `main_db`'s metadata `source` row. Supply a name if
+#'   the main database has no usable source or has several distinct sources.
 #'
 #' @return No value is returned. The merged SQLite database is written
 #'   to `output_db`, and progress messages are printed during execution.
@@ -44,7 +45,7 @@ merge_databases <- function(
     main_db,
     add_db,
     output_db,
-    convert_add_rt = FALSE
+    database_name = NULL
 ) {
   
   
@@ -58,6 +59,34 @@ merge_databases <- function(
   if (output_path %in% input_paths) {
     stop("The output database must be separate from both inputs.")
   }
+  
+  con_main <- DBI::dbConnect(RSQLite::SQLite(), main_db)
+  on.exit(DBI::dbDisconnect(con_main), add = TRUE)
+  
+  if (is.null(database_name)) {
+    if (!DBI::dbExistsTable(con_main, "metadata") ||
+        !all(c("name", "value") %in% DBI::dbListFields(con_main, "metadata"))) {
+      stop("The main database has no usable metadata. Supply database_name.")
+    }
+    sources <- DBI::dbGetQuery(con_main, "
+      SELECT value FROM metadata WHERE lower(trim(name)) = 'source'
+    ")$value
+    sources <- unique(trimws(as.character(sources)))
+    sources <- sources[!is.na(sources) & !toupper(sources) %in% c("", "NULL", "NA", "N/A")]
+    if (length(sources) != 1L) {
+      stop("The main database must have one distinct source name. Supply database_name.")
+    }
+    database_name <- sources[[1L]]
+  }
+  
+  if (!is.character(database_name) || length(database_name) != 1L ||
+      is.na(database_name) || toupper(trimws(database_name)) %in% c("", "NULL", "NA", "N/A")) {
+    stop("Supply a non-empty database_name.")
+  }
+  database_name <- trimws(database_name)
+  
+  con_add <- DBI::dbConnect(RSQLite::SQLite(), add_db)
+  on.exit(DBI::dbDisconnect(con_add), add = TRUE)
   
   if (file.exists(output_db)) {
     
@@ -79,35 +108,8 @@ merge_databases <- function(
     }
   }
   
-  
-  
-  
-  con_main <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    main_db
-  )
-  
-  con_add <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    add_db
-  )
-  
-  con_out <- DBI::dbConnect(
-    RSQLite::SQLite(),
-    output_db
-  )
-  
-  
-  on.exit({
-    
-    try(DBI::dbDisconnect(con_main), silent = TRUE)
-    try(DBI::dbDisconnect(con_add),  silent = TRUE)
-    try(DBI::dbDisconnect(con_out),  silent = TRUE)
-    
-  }, add = TRUE)
-  
-  
-  
+  con_out <- DBI::dbConnect(RSQLite::SQLite(), output_db)
+  on.exit(DBI::dbDisconnect(con_out), add = TRUE)
   
   tables_main <- setdiff(
     DBI::dbListTables(con_main),
@@ -364,15 +366,25 @@ merge_databases <- function(
           info_add
         )
         
+        table_key <- tolower(tbl_name)
+        column_key <- tolower(col)
+        
+        # Apply DynLib constraints even if an input uses a legacy schema.
+        requires_not_null <- table_key == "annotation_history" &&
+          column_key %in% c("compound_id", "date")
+        requires_unique <- (table_key == "experiment" &&
+                              column_key == "experiment_accession") ||
+          (table_key == "ms_compound" && column_key == "compound_accession")
+        
+        input_pk_not_null <- any(vapply(list(info_main, info_add), function(info) {
+          any(info$name == col & info$pk > 0L & info$notnull == 1L)
+        }, logical(1)))
+        
         paste(
-          DBI::dbQuoteIdentifier(
-            con_out,
-            col
-          ),
+          DBI::dbQuoteIdentifier(con_out, col),
           type,
-          if (any(vapply(list(info_main, info_add), function(info) {
-            any(info$name == col & info$pk > 0L & info$notnull == 1L)
-          }, logical(1)))) "NOT NULL" else ""
+          if (requires_not_null || input_pk_not_null) "NOT NULL" else "",
+          if (requires_unique) "UNIQUE" else ""
         )
       },
       character(1)
@@ -809,31 +821,6 @@ merge_databases <- function(
     tbl_add <- shift_ids(tbl_add, keys)
     
     
-    # Convert ADD retention time from seconds -> minutes
-    
-    if (
-      convert_add_rt &&
-      !is.null(tbl_add)
-    ) {
-      
-      if ("rtime" %in% names(tbl_add)) {
-        
-        tbl_add$rtime <-
-          as.numeric(
-            tbl_add$rtime
-          ) / 60
-      }
-      
-      
-      if ("retention_time" %in% names(tbl_add)) {
-        
-        tbl_add$retention_time <-
-          as.numeric(
-            tbl_add$retention_time
-          ) / 60
-      }
-    }
-    
     
     if (tolower(tbl_name) == "ms_compound") {
       tbl_main <- initialize_annotation_status(tbl_main)
@@ -964,6 +951,15 @@ merge_databases <- function(
     }
   }
   
+  # The source identifies the merged output. Retain the other metadata rows.
+  DBI::dbExecute(con_out, "CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT)")
+  DBI::dbExecute(con_out, "DELETE FROM metadata WHERE lower(trim(name)) = 'source'")
+  DBI::dbExecute(
+    con_out,
+    "INSERT INTO metadata (name, value) VALUES ('source', ?)",
+    params = list(database_name)
+  )
+  
   violations <- DBI::dbGetQuery(con_out, "PRAGMA foreign_key_check")
   if (nrow(violations)) {
     stop(
@@ -980,13 +976,6 @@ merge_databases <- function(
     "Database merge completed.\n",
     "Output: ",
     output_db,
-    "\n",
-    "ADD RT conversion: ",
-    ifelse(
-      convert_add_rt,
-      "seconds -> minutes",
-      "none"
-    ),
     "\n",
     "========================================\n",
     sep = ""

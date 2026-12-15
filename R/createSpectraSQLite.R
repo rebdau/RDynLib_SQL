@@ -30,7 +30,11 @@
 #' status of a stored compound based on the name column, it could be missing, 
 #' provisional or curated. 
 #'
-#' @param sps A Spectra object containing the spectra to store.
+#' Retention time is directly converted to minutes.
+#' @param sps A Spectra object containing the spectra to store. The spectrum
+#' type can be supplied as \code{spectrum.type} or \code{spectrum_type}.
+#' If both columns are present, \code{spectrum.type} takes precedence,
+#' and missing values are filled from \code{spectrum_type}.
 #'
 #' @param dbfile `character(1)` Path to the output SQLite database.
 #'
@@ -51,6 +55,10 @@
 #' @param mstype, column, buffera, bufferb, gradient_time, source, species,
 #' ce, meta Optional experimental metadata describing the acquisition
 #' conditions, sample origin, and experimental setup.
+#'
+#' @param database_name `character(1)` Database name stored as the
+#' `source` entry in the metadata table. If omitted in an interactive
+#' session, the user is prompted for it.
 #'
 #' @return Invisibly returns the newly created experiment ID.
 #'
@@ -84,9 +92,17 @@ createSpectraSQLite <- function(
     source = NULL,
     species = NULL,
     ce = NULL,
-    meta = NULL) {
+    meta = NULL,
+    database_name = NULL) {
   
-  
+  if (is.null(database_name) && interactive()) {
+    database_name <- readline("Database name: ")
+  }
+  if (!is.character(database_name) || length(database_name) != 1L ||
+      is.na(database_name) || !nzchar(trimws(database_name))) {
+    stop("Supply a non-empty database_name.", call. = FALSE)
+  }
+  database_name <- trimws(database_name)
   
   con <- DBI::dbConnect(
     RSQLite::SQLite(),
@@ -401,8 +417,9 @@ createSpectraSQLite <- function(
     nodename =
       cmp$feature_id,
     
+    # Store compound retention times in minutes.
     retention_time =
-      cmp$feature_rtmed,
+      cmp$feature_rtmed / 60,
     
     mass_measured =
       cmp$feature_mzmed,
@@ -590,8 +607,10 @@ createSpectraSQLite <- function(
     polarity =
       getcol("polarity"),
     
-    spectrum_type =
-      getcol("spectrum.type"),
+    spectrum_type = dplyr::coalesce(
+      as.character(getcol("spectrum.type")),
+      as.character(getcol("spectrum_type"))
+    ),
     
     precursor_mz =
       getcol("precursorMz"),
@@ -893,37 +912,63 @@ createSpectraSQLite <- function(
   )
   
   
+  ## TABLE annotation_history
+  
+  DBI::dbExecute(
+    con,
+    '
+    CREATE TABLE IF NOT EXISTS annotation_history (
+      annotation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      compound_id TEXT NOT NULL REFERENCES ms_compound(compound_id),
+      compound_accession TEXT,
+      date TEXT NOT NULL,
+      author TEXT,
+      annotation_type TEXT,
+      previous_name TEXT,
+      new_name TEXT,
+      previous_status TEXT,
+      new_status TEXT,
+      source_database TEXT,
+      source_experiment_accession TEXT,
+      source_compound_accession TEXT,
+      description TEXT,
+      "references" TEXT,
+      expid INTEGER
+    );
+    '
+  )
+  
   ## TABLE metadata
   
-  if (exists("make_metadata")) {
-    
-    md <- make_metadata(
-      
-      source =
-        "Flax FTMS neg",
-      
-      url =
-        NA_character_,
-      
-      source_version =
-        "1.0.0",
-      
-      source_date =
-        as.character(
-          Sys.Date()
-        )
-    )
-    
-    
-    DBI::dbWriteTable(
-      con,
-      "metadata",
-      md,
-      overwrite = TRUE,
-      row.names = FALSE
-    )
+  if (DBI::dbExistsTable(con, "metadata")) {
+    DBI::dbWithTransaction(con, {
+      DBI::dbExecute(
+        con,
+        "DELETE FROM metadata WHERE lower(trim(name)) = 'source'"
+      )
+      DBI::dbExecute(
+        con,
+        "INSERT INTO metadata (name, value) VALUES ('source', ?)",
+        params = list(database_name)
+      )
+    })
+  } else {
+    source_date <- as.character(Sys.Date())
+    if (exists("make_metadata", mode = "function")) {
+      md <- make_metadata(
+        source = database_name,
+        url = NA_character_,
+        source_version = "1.0.0",
+        source_date = source_date
+      )
+    } else {
+      md <- data.frame(
+        name = c("source", "url", "source_version", "source_date", "organism"),
+        value = c(database_name, NA_character_, "1.0.0", source_date, NA_character_)
+      )
+    }
+    DBI::dbWriteTable(con, "metadata", md, row.names = FALSE)
   }
-  
   
   message(
     "Experiment created: ",

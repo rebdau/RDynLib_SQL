@@ -4,13 +4,6 @@
 #' Previews or applies annotation transfers in both directions. Transferred
 #' annotations are provisional.
 #'
-#' @param sqlite_dir Directory containing the SQLite databases.
-#' @param assoc_path Path to the tab-separated alignment file. Required columns
-#'   are `ref_compid`, `target_compid`, `ref_database`, and `target_database`.
-#'   Use one reference and one target database per file. Both may be the
-#'   same file. Optional `ref_expid` and `target_expid` values are verified
-#'   against `ms_compound`. Source metadata come from `experiment`.
-#'
 #' @details
 #' The function displays the preview before any database changes. If eligible
 #' transfers exist in an interactive session, type `yes` to apply them.
@@ -33,15 +26,18 @@
 #' fields. A different source can add evidence for an existing name without changing it.
 #' Repeating the same source, recipient, and annotation label adds no event.
 #'
+#' @param ref_db Path to the reference SQLite file.
+#' @param target_db Path to the target SQLite file.
+#' @param assoc_path Path to the .txt alignment file.
 #' @return A list with `counts` for evaluated status combinations,
 #'   `transfers` for eligible proposals, `conflicts` for curated
 #'   disagreements, `ambiguous` for blocked proposals, and `applied`
 #'   for the number of history events written.
-#' @md
+#'   
 #' @author Ahlam Mentag
 #' @export
-transfer_annotation_SQL <- function(sqlite_dir, assoc_path) {
-  alignment <- .transfer_alignment(sqlite_dir, assoc_path)
+transfer_annotation_SQL <- function(ref_db, target_db, assoc_path) {
+  alignment <- .transfer_alignment(ref_db, target_db, assoc_path)
   plan <- .transfer_run(alignment)
   result <- c(plan$result, list(applied = 0L))
   print(plan$result)

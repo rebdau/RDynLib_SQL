@@ -616,11 +616,41 @@ similarity_RDynLib_match <- function(
   )
   
   
+  # Keep matching available when the backend routes accessions to annotation_history.
+  read_matching_metadata <- function(sps, columns, label) {
+    tryCatch(
+      Spectra::spectraData(sps, columns = columns),
+      error = function(e) {
+        if (!"compound_accession" %in% columns ||
+            !grepl(
+              "Unable to join tables 'msms_spectrum', 'annotation_history'",
+              conditionMessage(e), fixed = TRUE
+            )) {
+          stop(e)
+        }
+        
+        metadata <- Spectra::spectraData(
+          sps,
+          columns = setdiff(columns, "compound_accession")
+        )
+        metadata$compound_accession <- rep(NA_character_, nrow(metadata))
+        warning(
+          "Could not read ", label,
+          " compound_accession from the Spectra backend. Using NA.",
+          call. = FALSE
+        )
+        metadata[, columns, drop = FALSE]
+      }
+    )
+  }
+  
+  
   # Extract query metadata and peaks
   
-  query_data <- Spectra::spectraData(
+  query_data <- read_matching_metadata(
     st_filtered,
-    columns = query_vars
+    columns = query_vars,
+    label = "query"
   )
   
   query_peaks <- Spectra::peaksData(
@@ -630,9 +660,10 @@ similarity_RDynLib_match <- function(
   
   # Extract target metadata and peaks
   
-  target_data <- Spectra::spectraData(
+  target_data <- read_matching_metadata(
     dy_filtered,
-    columns = target_vars
+    columns = target_vars,
+    label = "target"
   )
   
   target_peaks <- Spectra::peaksData(
