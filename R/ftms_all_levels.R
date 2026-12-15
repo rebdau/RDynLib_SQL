@@ -1,4 +1,4 @@
-#' @title Extract full MSn fragmentation trees for features
+#' Extract full MSn fragmentation trees for features
 #'
 #' This function extracts complete MSn fragmentation trees (MS2, MS3 and
 #' MS4 spectra) associated with features from an `XcmsExperiment` object.

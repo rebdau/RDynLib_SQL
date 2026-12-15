@@ -1,4 +1,4 @@
-#' @title Search a DynLib spectral database for matches to query spectra
+#' Search a DynLib spectral database for matches to query spectra
 #'
 #' Compares spectra from a query `Spectra` object, typically representing a
 #' newly acquired experiment, against a target `Spectra` object derived from

@@ -14,7 +14,9 @@
 #' whole database
 #' @param initials_overrides initials of the user. If NULL, the first two letters
 #'        from the user column will be used as initials
-#' @example 
+#' @examples
+#' # example code
+#' 
 #' add_accessions(dbfile, 
 #'                initials_overrides = c("266" = "RD",
 #'                                    "267" = "RD"))
