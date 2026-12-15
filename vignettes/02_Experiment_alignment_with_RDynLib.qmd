@@ -1,0 +1,578 @@
+---
+title: "Experiment alignment with RDynLib"
+format:
+  html:
+    toc: true
+    self-contained: true
+author: "Ahlam Mentag, Rebecca Dauwe"
+---
+
+# Overview
+
+This workflow demonstrates how RDynLib is used to align LC-MS experiments stored in DynLib databases. Experiment alignment enables the association of features potentially corresponding to the same metabolites across analytical platforms, ionization modes or experiments.
+
+In DynLib, separate databases are used for each combination of mass spectrometry platform and ionization mode. RDynLib provides two alignment functions. `Aligning_Exp_SQL()` performs alignments **between experiments within the same DynLib database**, whereas `Aligning_CrossDB_SQL()` performs alignments **between experiments across DynLib databases**, acquired on the **same or different analytical platforms** and in the **same or opposite ionization modes**.
+
+Both procedures combine high-resolution precursor m/z, retention time and fragmentation information. The resulting associations provide a basis for exploring complementary spectral information and transferring structural annotations between experiments. 
+
+Throughout this workflow, retention times are expressed in minutes.
+
+# Workflow setup
+
+## Loading required packages
+
+```{r}
+#| message: false
+#| results: "hide"
+#| warning: false
+library(devtools)
+library(DBI)
+library(here)
+load_all()
+```
+
+## Accessing the DynLib databases
+
+Before proceeding, download the required DynLib SQLite databases from Zenodo by following the [database download tutorial](00_Download_Dynlib_databases.qmd).
+The DynLib databases used in this workflow contain LC–MS data acquired on different mass spectrometry platforms, with different precursor and fragment mass resolutions and in different ionization modes. These datasets illustrate the applicability of RDynLib workflows across analytical platforms and acquisition conditions.
+
+| Database | Mass spectrometry platform | MS1 resolution | Fragment resolution | Ionization mode |
+|---|---|---|---|---|
+| `flax_ftneg` | LTQ Orbitrap XL | High | Unit | Negative |
+| `flax_qtofneg` | Synapt G2-Si (QTOF) | High | High | Negative |
+| `maize_ftneg` | LTQ FT Ultra (IT-FT-ICR-MS) | High | Unit | Negative |
+| `maize_ftpos` | LTQ FT Ultra (IT-FT-ICR-MS) | High | Unit | Positive |
+| `maize_qtofneg` | Synapt High Definition MS (QTOF) | High | High | Negative |
+| `maize_qtofpos` | Synapt High Definition MS (QTOF) | High | High | Positive |
+
+```{r}
+#Define and validate the database paths
+destdir <- here("data")
+
+flax_ftneg   <- file.path(destdir, "flax_ftneg.sqlite")
+flax_qtofneg <- file.path(destdir, "flax_qtofneg.sqlite")
+
+maize_ftneg  <- file.path(destdir, "maize_ftneg.sqlite")
+maize_ftpos  <- file.path(destdir, "maize_ftpos.sqlite")
+
+maize_qtofneg  <- file.path(destdir, "maize_qtofneg.sqlite")
+maize_qtofpos  <- file.path(destdir, "maize_qtofpos.sqlite")
+
+inputs <- c(flax_ftneg, flax_qtofneg, maize_ftneg, maize_ftpos, maize_qtofneg, maize_qtofpos)
+missing_inputs <- inputs[!file.exists(inputs)]
+
+if (length(missing_inputs) > 0L) {
+  stop("Missing databases: ", paste(missing_inputs, collapse = ", "))
+}
+```
+
+The global alignment functions establish and close their own database connections. Here, we open temporary connections to inspect the available experiments.
+
+```{r}
+for (path in inputs) {
+  con <- dbConnect(RSQLite::SQLite(), path)
+
+  cat("\nDatabase:", basename(path), "\n")
+  print(dbGetQuery(con, paste(
+    "SELECT expid, date, machine, mode, species, tissue",
+    "FROM experiment"
+  )))
+
+  dbDisconnect(con)
+}
+```
+
+# Alignment methodology
+
+Both alignment functions automatically execute five successive steps. The reference experiment defines the direction of the alignment; the target experiment is searched for corresponding compounds.
+
+## 1. Initial local retention time alignment
+
+The initial alignment helper `align_initial_candidates_SQL()` identifies potential compound pairs based on precursor m/z. Reference features without a potential counterpart within the specified mass tolerance (`err`) are excluded from the initial alignment.
+
+Local sequences of neighbouring reference features are considered. For each sequence, the combination of feature pairs minimizing the variability in retention time differences is selected. The local window size is defined by `t.ini`. This approach accounts for local chromatographic shifts and helps distinguish potential isomeric counterparts.
+
+For opposite ionization modes, precursor m/z values are corrected for the mass difference between singly charged protonated and deprotonated ions (approximately 2.014553 Da). No correction is applied for the same ionization mode. This correction does not account for other ionization forms, adducts or multiply charged ions.
+
+At this stage, **the alignment functions report the number and percentage of reference compounds retained after initial precursor mass filtering**. These correspond to reference compounds for which at least one potential counterpart is found in the target experiment within the specified precursor m/z tolerance (err), accounting for polarity correction where applicable. This filtering is performed **before local retention time alignment and MS2 spectral matching and therefore does not reflect the number of successfully aligned compounds**.
+
+## 2. Filtering based on fragmentation information
+
+Initial feature pairs are filtered using MS2 spectral information to reduce false-positive associations before retention time regression. The spectrum types used for spectral matching can be selected independently for the reference and target experiments through the spectrum_type_ref and spectrum_type_target arguments, respectively.
+
+For cross-database alignment, the matching ratio is the fraction of reference fragment ions that can be retrieved in the target spectrum. Fragment intensities are not considered. The minimum ratio at this stage is defined by `minPeaks`.
+
+For within-database alignment, the minimum fragment matching ratio (`thr1`) and the minimum cosine similarity of matched fragment intensities (`thr2`) are both applied. Fragment ions below `IntThres` are excluded. Both spectra must contain at least two retained fragment ions and at least two reference fragment ions must be matched.
+
+## 3. Removal of retention time outliers
+
+`RemoveOutliers()` excludes feature pairs with atypical retention time differences using the mean retention time difference ± a specified number of standard deviations (`rng`).
+
+## 4. Retention time regression
+
+`RegressionPie_LCalign_SQL()` establishes a model describing the relationship between reference and target retention times. Because chromatographic shifts are not necessarily linear over the entire chromatogram, piecewise linear regression with up to two knots is considered. Robust regression reduces the influence of remaining outliers.
+
+The model predicts the expected target retention time from the reference retention time. The `startpoint` parameter controls the breakpoint search.
+
+## 5. Final feature association
+
+For each reference compound, candidate target compounds are evaluated using precursor mass agreement (`err`), deviation from the predicted retention time (`lc.err`) and spectral similarity.
+
+For cross-database alignment, `minIon` defines the minimum fragment matching ratio at this final stage when `final_spectral_matching = TRUE` (the default). With `final_spectral_matching = FALSE`, final association uses only precursor mass and predicted retention time; `minIon` is ignored. Initial MS2 filtering before regression remains mandatory. Within-database alignment uses its dedicated final association procedure.
+
+Among candidates satisfying all criteria, the candidate closest to the predicted retention time is selected. For cross-database alignment with final spectral matching enabled, decreasing fragment matching ratio and increasing precursor mass error are secondary ranking criteria. When final spectral matching is disabled, precursor mass error is the secondary criterion.
+
+At most one target is selected per reference compound in each run, but multiple reference compounds may be associated with the same target. Existing associations are preserved without adding duplicate association keys.
+
+## Fragment resolution and polarity
+
+For cross-database alignment, the `fragment_resolution` parameter determines how fragment m/z values are compared and how they are corrected when aligning experiments acquired in opposite ionization modes.
+
+| Value | Fragment comparison | Opposite-polarity fragment correction |
+|---|---|---|
+| `"unit"` | Rounded fragment m/z values | 2 Da |
+| `"high"` | Unrounded fragment m/z values | 2.014553 Da |
+
+Use `"unit"` when at least one experiment provides unit-resolution fragments, and `"high"` when both experiments provide high-resolution fragments. This setting does not affect the precursor mass tolerance.
+
+
+Within-database alignment assumes that experiments were acquired in the same ionization mode and at the same fragment mass resolution. Fragment m/z values are compared without rounding or polarity correction, using the mass tolerance specified by `tol`.
+
+The examples below demonstrate same-polarity FTMS-QTOF alignment with unit-resolution fragment comparison, opposite-polarity FTMS alignment with unit-resolution fragment comparison, opposite-polarity QTOF alignment with high-resolution fragment comparison, and same-polarity within-database QTOF alignment with high-resolution fragment comparison.
+
+
+
+# Alignment across DynLib databases
+
+## Same polarity: flax FTMS and QTOF experiments
+
+Here, we use `Aligning_CrossDB_SQL()` to align flax seed FTMS and QTOF data acquired in negative ionization mode to associate complementary fragmentation information from the two analytical platforms.
+
+Spectral matching is performed using reconstructed pseudo-MS2 spectra (pseudo_MS2) for FTMS and combined collision energy spectra (all_energies) for QTOF. Unit-resolution fragment comparison (fragment_resolution = "unit") is used because the FTMS fragmentation spectra were acquired at unit resolution.
+
+```{r}
+Assoc_SQL_flax <- Aligning_CrossDB_SQL(
+  ref_path = flax_ftneg,
+  target_path = flax_qtofneg,
+  ref_expnr = 1,
+  target_expnr = 1,
+  Assoc = NULL,
+  err = 0.02,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  minIon = 0.4,
+  minPeaks = 0.4,
+  startpoint = 1,
+  save_assoc = FALSE,
+  spectrum_type_ref = "pseudo_MS2",
+  spectrum_type_target = "all_energies",
+  fragment_resolution = "unit",
+  tol = 0.01,
+  final_spectral_matching = TRUE
+)
+```
+
+
+```{r}
+# Explore the alignment results
+head(Assoc_SQL_flax)
+nrow(Assoc_SQL_flax)
+```
+
+Applying a maximal deviation from the predicted retention time of 1 min and minimal fragment matching ratio of 0.4, 30 associations were obtained.
+
+## Opposite polarities: maize FTMS experiments
+
+Here, we use `Aligning_CrossDB_SQL()` to align maize ear FTMS data
+acquired in negative (reference) and positive (target) ionization
+modes to associate complementary fragmentation information from
+the two ionization modes. Precursor and fragment masses are corrected for the polarity difference as described above.
+
+The polarity correction assumes that corresponding fragments differ by protonation or deprotonation. However, fragmentation pathways may differ between ionization modes. To account for these differences, a less stringent fragment matching threshold can be applied during final compound association, or the final spectral matching can be disabled by setting `final_spectral_matching = FALSE`.
+Here, `minPeaks = 0.4` is used to select pairs for retention time regression, while `minIon = 0.2` is used for final association. 
+
+```{r}
+ft_maize_alignment <- Aligning_CrossDB_SQL(
+  ref_path = maize_ftneg,
+  target_path = maize_ftpos,
+  ref_expnr = 192,
+  target_expnr = 56,
+  Assoc = NULL,
+  err = 0.02,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  minIon = 0.2,
+  minPeaks = 0.4,
+  startpoint = 1,
+  save_assoc = FALSE,
+  spectrum_type_ref = "individual",
+  spectrum_type_target = "individual",
+  fragment_resolution = "unit",
+  tol = 0.01,
+  final_spectral_matching = TRUE
+)
+
+nrow(ft_maize_alignment)
+```
+With these settings, 73 associations were obtained. Increasing `minIon` to 0.4 yielded 38 associations, whereas omitting final spectral matching yielded 77 associations.
+
+
+
+
+## High-resolution fragment comparison
+
+Here, we use `Aligning_CrossDB_SQL()` to align maize QTOF data
+acquired in negative (reference) and positive (target) ionization
+modes, with high-resolution MS2 fragments.
+```{r}
+
+maize_qtof_alignment_high <- Aligning_CrossDB_SQL(
+  ref_path = here("data", "maize_qtofneg.sqlite"),
+  target_path = here("data", "maize_qtofpos.sqlite"),
+  ref_expnr = 38, target_expnr = 3, Assoc = NULL,
+  err = 0.02, t.ini = 5, lc.err = 1, rng = 2,
+  minIon = 0.2, minPeaks = 0.4, startpoint = 1,
+  save_assoc = FALSE, spectrum_type_ref = "individual",
+  spectrum_type_target = "individual",
+  fragment_resolution = "high", tol = 0.01,
+  final_spectral_matching = TRUE
+)
+
+nrow(maize_qtof_alignment_high)
+```
+With `minPeaks = 0.4` to select pairs for retention time regression, and `minIon = 0.2` for final association, we obtain here 114 associations between QTOF maize analyses in opposite ionization mode.
+
+# Alignment of experiments within the same DynLib database
+
+`Aligning_Exp_SQL()` establishes associations between compounds detected in different experiments stored within the same DynLib database. Here, we align two maize FTMS negative-mode experiments.
+
+Unlike cross-database alignment, this alignment uses both fragment masses and intensities.
+
+| Parameter | Description | Value used |
+|---|---|---|
+| `thr1` | Minimum fraction of reference fragments matched in the target | 1 |
+| `thr2` | Minimum cosine similarity of matched fragment intensities | 0.9 |
+| `IntThres` | Minimum fragment intensity | 100 |
+| `tol` | Absolute fragment matching tolerance | 0.01 Da |
+
+With `thr1 = 1`, every retained reference fragment must be matched, but additional target fragments are permitted. These criteria apply both before retention time regression and during final association.
+
+Here we align two leaf experiments of the maize FTneg database.
+```{r}
+align_2_exp <- Aligning_Exp_SQL(
+  db_path = maize_ftneg,
+  ref_expnr = 195,
+  target_expnr = 196,
+  Assoc = NULL,
+  err = 0.01,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  thr1 = 1,
+  thr2 = 0.9,
+  IntThres = 100,
+  startpoint = 1,
+  tol = 0.01,
+  save_assoc = FALSE,
+  spectrum_type_ref = "individual",
+  spectrum_type_target = "individual"
+)
+
+nrow(align_2_exp)
+length(unique(align_2_exp$ref_compound_accession))
+length(unique(align_2_exp$target_compound_accession))
+```
+
+With these stringent settings, 127 associations involving 127 reference and 126 target compounds were obtained.
+
+# Managing the association table
+
+## Association table structure
+
+Both alignment functions return a data frame with the same eight columns:
+
+| Column | Description |
+|---|---|
+| `ref_compound_accession` | Persistent reference compound accession |
+| `ref_experiment_accession` | Persistent reference experiment accession |
+| `ref_instrument` | Reference instrument type |
+| `ref_mode` | Reference ionization mode |
+| `target_compound_accession` | Persistent target compound accession |
+| `target_experiment_accession` | Persistent target experiment accession |
+| `target_instrument` | Target instrument type |
+| `target_mode` | Target ionization mode |
+
+Persistent accessions allow associations to remain usable when local compound and experiment identifiers change, for example during database merging.
+
+
+
+## Combining and saving associations
+
+The compound_accession identifier is unique across DynLib databases. Association tables from different experiment alignments can therefore be combined without identifier conflicts. Because both `Aligning_Exp_SQL()` and `Aligning_CrossDB_SQL()` return the same table structure, their results can be combined directly.
+
+```{r}
+Assoc_all <- rbind(Assoc_SQL_flax, ft_maize_alignment, maize_qtof_alignment_high, align_2_exp)
+nrow(Assoc_all)
+```
+
+
+The combined association table can be saved as a tab-delimited text file. The following optional chunk writes a new file only if it does not already exist.
+
+```{r}
+
+alignment_output <- here("data", "experiment_associations.txt")
+
+if (file.exists(alignment_output)) {
+  stop("Association file already exists: ", alignment_output)
+}
+
+write.table(
+  Assoc_all, file = alignment_output,
+  sep = "\t", quote = FALSE, row.names = FALSE
+)
+```
+
+## Reloading and accumulating associations
+
+The `Assoc` argument of each global alignment function accepts:
+
+- `NULL`: initialize a new association table.
+- An existing association data frame: retain existing associations and add new ones in memory.
+- A file path: load an existing tab-delimited association table, or initialize a new one if the file does not exist.
+
+In all cases, existing associations are retained and **new associations are added** only if they are not already present, preventing duplicate entries.
+
+When `Assoc` is a file path and `save_assoc = TRUE`, the updated association table is written to that path. When `save_assoc = FALSE`, the result is returned without writing to disk.
+
+
+
+For example, by providing the existing association data frame `align_2_exp` (associations between two leaf experiments within the maize FTneg DynLib
+database) through the `Assoc` argument, the following call adds associations between a
+leaf experiment and a stem experiment, while retaining previously established associations  and
+avoiding duplicate entries. The updated association table is returned here as `align_2_exp_updated`,
+while the original `align_2_exp` remains unchanged.
+```{r}
+align_2_exp_updated <- Aligning_Exp_SQL(
+  db_path = maize_ftneg,
+  ref_expnr = 195,
+  target_expnr = 198,
+  Assoc = align_2_exp,
+  err = 0.01,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  thr1 = 1,
+  thr2 = 0.9,
+  IntThres = 100,
+  startpoint = 1,
+  tol = 0.01,
+  save_assoc = FALSE,
+  spectrum_type_ref = "individual",
+  spectrum_type_target = "individual"
+)
+
+nrow(align_2_exp_updated)
+length(unique(align_2_exp_updated$ref_compound_accession))
+length(unique(align_2_exp_updated$target_compound_accession))
+```
+
+
+
+If we instead want to **accumulate associations directly in a file**,
+we provide a file path through the `Assoc` argument and set
+`save_assoc = TRUE`.
+
+If the file already exists, previously established associations are
+retained and new associations are added without duplicating existing
+entries. If the file does not exist, it is created.
+
+The updated association table is both returned as a data frame and
+saved to the specified file.
+
+In the following example, we rerun the alignment between flax seed FTMS and QTOF data with less stringent parameters (`minPeaks = 0.3`instead of `minPeaks = 0.4`). Existing associations are not replaced when parameters change. Alternative associations may therefore accumulate across runs.
+
+```{r}
+Assoc_SQL_flax_updated <- Aligning_CrossDB_SQL(
+  ref_path = flax_ftneg,
+  target_path = flax_qtofneg,
+  ref_expnr = 1,
+  target_expnr = 1,
+  Assoc = here("data", "experiment_associations.txt"),
+  err = 0.02,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  minIon = 0.4,
+  minPeaks = 0.3,
+  startpoint = 1,
+  save_assoc = TRUE,
+  spectrum_type_ref = "pseudo_MS2",
+  spectrum_type_target = "all_energies",
+  fragment_resolution = "unit",
+  tol = 0.01,
+  final_spectral_matching = TRUE
+)
+```
+
+In the following example, the reference and target experiments are
+reversed relative to the previous flax FTneg - QTOFneg alignment, whose
+results are already stored in `experiment_associations.txt`. Note that associations are directional. Reciprocal associations
+between the same two compounds are therefore retained as distinct
+entries.
+```{r}
+
+
+Assoc_updated <- Aligning_CrossDB_SQL(
+  ref_path = flax_qtofneg,
+  target_path = flax_ftneg,
+  ref_expnr = 1,
+  target_expnr = 1,
+  Assoc = here("data", "experiment_associations.txt"),
+  err = 0.02,
+  t.ini = 5,
+  lc.err = 1,
+  rng = 2,
+  minIon = 0.4,
+  minPeaks = 0.4,
+  startpoint = 2,
+  save_assoc = TRUE,
+  spectrum_type_ref = "all_energies",
+  spectrum_type_target = "pseudo_MS2",
+  fragment_resolution = "unit",
+  tol = 0.01
+)
+
+nrow(Assoc_updated)
+```
+ 
+
+
+# Retrieving aligned compounds
+
+The `getAlignedCompounds()` function retrieves compounds directly
+associated with one or several query compounds.
+
+We can query the association table by providing the local
+`compound_id` identifiers of the query compounds and the path to
+the corresponding DynLib database. The function automatically
+retrieves their persistent compound accessions and searches both
+the reference and target sides of the association table,
+regardless of the original alignment direction.
+
+The accessions of the associated compounds are subsequently
+resolved into their current local compound IDs by searching
+the supplied DynLib databases. Because associations are stored
+using persistent compound and experiment accessions, they remain
+valid even when local identifiers change during database merging.
+
+The function accepts either an association data frame or the path
+to a saved association file.
+
+## Retrieving aligned compounds within the same database
+
+Here, we retrieve the compounds associated with a compound from
+the maize FTMS negative database.
+
+```{r}
+getAlignedCompounds(
+  compound_id = 65849,
+  db_path = maize_ftneg,
+  Assoc = align_2_exp_updated
+)
+```
+
+Associations can be retrieved independently of the direction
+in which the original alignment was performed.
+
+```{r}
+getAlignedCompounds(
+  compound_id = 66481,
+  db_path = maize_ftneg,
+  Assoc = align_2_exp_updated
+)
+```
+
+In this example, two compounds are associated with the same
+query compound.
+
+Several compounds can also be queried simultaneously.
+
+```{r}
+getAlignedCompounds(
+  compound_id = c(65849, 65856),
+  db_path = maize_ftneg,
+  Assoc = align_2_exp_updated
+)
+```
+
+## Retrieving aligned compounds between databases
+
+When associated compounds are stored in another database,
+the path to that database must be provided using the
+`target_db_path` argument.
+
+The output contains the current compound IDs, persistent compound
+and experiment accessions, instruments, ionization modes and
+database filenames for both the query and associated compounds.
+
+Here, we retrieve compounds from the flax QTOF negative database
+that are associated with compounds belonging to a CSPP network
+component in the flax FT negative database
+(see [Metabolome networks and spectral visualization](04_Metabolome_networks_and_spectral_visualization.qmd)).
+
+```{r}
+getAlignedCompounds(
+  compound_id = as.numeric(component_compounds),
+  db_path = flax_ftneg,
+  Assoc = Assoc_SQL_flax,
+  target_db_path = flax_qtofneg
+)
+```
+## Searching associations across multiple databases
+
+When an association table contains results from several alignment
+procedures, associated compounds may be distributed across
+different databases.
+
+Several additional databases can be supplied simultaneously
+using `target_db_path`.
+
+```{r}
+getAlignedCompounds(
+  compound_id = 65849,
+  db_path = maize_ftneg,
+  target_db_path = maize_ftpos,
+  Assoc = Assoc_all
+)
+```
+
+The query database is always searched, even when additional
+target databases are supplied.
+
+If an associated compound cannot be found in any of the supplied
+databases, its association is retained in the output (compound accession), but its
+local compound ID and database filename are reported as `NA`.
+
+If the same persistent compound accession is present in several
+supplied databases, one row is returned for each database.
+
+## Retrieving associations from a saved file
+
+The same function can be used directly with a previously saved
+association file, without repeating the alignment procedures
+or importing the association table into R.
+
+```{r}
+#| eval: false
+getAlignedCompounds(
+  compound_id = 65849,
+  db_path = maize_ftneg,
+  target_db_path = maize_ftpos,
+  Assoc = here("data", "experiment_associations.txt")
+)
+```
+
+
+

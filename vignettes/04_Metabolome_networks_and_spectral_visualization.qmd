@@ -220,7 +220,7 @@ Relationships corresponding to other conversion types are preserved.
 
 calculate_CSPP_SQL(
   flax_ftneg,
-  expid = 266,
+  expid = 1,
   mzerr = 0.01,
   cspp = cspp_file,
   peakwidth = 0.1,
@@ -277,7 +277,7 @@ Select the experiment and the pseudo-MS2 spectra reconstructed from
 the MSn fragmentation trees.
 
 ```{r}
-expid_ft <- 266
+expid_ft <- 1
 spectrum_type_ft <- "pseudo_MS2"
 ```
 
@@ -289,7 +289,7 @@ Calculate GNPS-like relationships using the FTMS pseudo-MS2 spectra.
 #| warning: false
 calculate_GNPS_SQL(
   sql_path = flax_ftneg,
-  expid = 266,
+  expid = 1,
   peakwidth = 0.2,
   mzerr = 0.015,
   min = 5,
@@ -324,7 +324,7 @@ Because the network calculation functions use only one MS2 spectrum per compound
 
 
 ```{r}
-expid_qtof <- 52
+expid_qtof <- 1
 spectrum_type_qtof <- "all_energies"
 ```
 
@@ -539,13 +539,13 @@ The `Global.net_SQL` function returns an `igraph` object, which can be used to r
 
 ```{r}
 # Number of nodes (compounds)
-igraph::vcount(g_cspp)
+igraph::vcount(g_cspp_ft)
 
 # Number of edges (candidate substrate–product relationships)
-igraph::ecount(g_cspp)
+igraph::ecount(g_cspp_ft)
 
 # Number of connected components (groups of interconnected compounds)
-igraph::components(g_cspp, mode = "weak")$no
+igraph::components(g_cspp_ft, mode = "weak")$no
 ```
 
 ### Optional export to PDF
@@ -564,7 +564,7 @@ Global.net_SQL(
   show_isolated = FALSE,
   vertex_size = 3,
   label_size = 0.8,
-  output_file = here::here("data", "Global_CSPP_FTneg.pdf")
+  output_file = here::here("data", "Global_CSPP_flax_FTneg.pdf")
 )
 ```
 
@@ -609,7 +609,7 @@ from the selected compound.
 ```{r}
 local_cspp <- Local.net_SQL(
   net.lst = net_cspp_ft,
-  dbkey = 101280,
+  dbkey = 243,
   nr_of_seq = 3,
   direction = "outgoing",
   show_edge_labels = TRUE
@@ -622,7 +622,7 @@ to the selected compound.
 ```{r}
 local_cspp <- Local.net_SQL(
   net.lst = net_cspp_ft,
-  dbkey = 101280,
+  dbkey = 243,
   nr_of_seq = 3,
   direction = "incoming",
   show_edge_labels = TRUE
@@ -637,7 +637,7 @@ reduce the number of successive connections to two, and reduce the vertex size.
 ```{r}
 local_cspp <- Local.net_SQL(
   net.lst = net_cspp_ft,
-  dbkey = 101280,
+  dbkey = 243,
   nr_of_seq = 2,
   direction = "both",
   show_edge_labels = TRUE,
@@ -655,7 +655,7 @@ the `direction` argument does not affect their exploration.
 ```{r}
 local_cspp <- Local.net_SQL(
   net.lst = net_gnps_ft,
-  dbkey = 101280,
+  dbkey = 243,
   nr_of_seq = 3,
   show_edge_labels = FALSE
 )
@@ -669,7 +669,7 @@ As an example of how side-by-side visualization can facilitate network explorati
 ```{r}
 components_cspp <- igraph::components(g_cspp_ft, mode = "weak")
 
-component_id <- components_cspp$membership["101280"]
+component_id <- components_cspp$membership["243"]
 
 component_compounds <- names(components_cspp$membership)[
   components_cspp$membership == component_id
@@ -690,7 +690,7 @@ we preserve the graphical arrangement defined outside the
 #| eval: false
 
 pdf(
-  file = here::here("data", "Local_CSPP_component_101280.pdf"),
+  file = here::here("data", "Local_CSPP_component_243.pdf"),
   width = 15,
   height = 25
 )
@@ -735,7 +735,7 @@ to two decimal places.
 
 local_combined <- Local.net_SQL(
   net.lst = list(net_cspp_ft, net_gnps_ft),
-  dbkey = 101280,
+  dbkey = 243,
   nr_of_seq = 1,
   direction = "both",
   vertex_size = 5,
@@ -761,7 +761,7 @@ the 74905 refers to quercetin dihexoside compound from maize data.
 Here we visualize the MSn spectra of both compounds:
 ```{r}
 plotMSn(flax_ftneg,
-                    compound_id = 101280,
+                    compound_id = 243,
                     prcx = 0.6,
                     thr_int = 5,
                     label_peaks = TRUE,
