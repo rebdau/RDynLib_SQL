@@ -1,4 +1,4 @@
-#' @tiltle filter out all peaks that have intensity below 1% (or 0.5%) of 
+#' @title filter out all peaks that have intensity below 1% (or 0.5%) of 
 #' the base peak.
 #' 
 #' @param sps spectra object to filter
