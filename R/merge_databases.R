@@ -667,6 +667,10 @@ merge_databases <- function(
     "expid"
   )
   
+  annotation_shift <- compute_shift(
+    "annotation_history",
+    "annotation_id"
+  )
   
   cat(
     "\nID shifts:\n"
@@ -698,14 +702,20 @@ merge_databases <- function(
   
   
   shifts <- c(
-    spectrum_id = spectrum_shift, peak_id = peak_shift,
-    compound_id = compound_shift, expid = experiment_shift
-  )
-  parent_tables <- c(
-    spectrum_id = "msms_spectrum", peak_id = "msms_spectrum_peak",
-    compound_id = "ms_compound", expid = "experiment"
+    spectrum_id   = spectrum_shift,
+    peak_id       = peak_shift,
+    compound_id   = compound_shift,
+    expid         = experiment_shift,
+    annotation_id = annotation_shift
   )
   
+  parent_tables <- c(
+    spectrum_id   = "msms_spectrum",
+    peak_id       = "msms_spectrum_peak",
+    compound_id   = "ms_compound",
+    expid         = "experiment",
+    annotation_id = "annotation_history"
+  )
   shift_ids <- function(df, keys) {
     if (is.null(df)) return(NULL)
     

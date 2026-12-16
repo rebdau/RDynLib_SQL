@@ -1851,7 +1851,7 @@ adding_Names_SQL(con_fft,  spectrum_type = "individual", msLevel = 2, compound_i
 ###Check annotation history table
 
 ```{r}
-dbGetQuery(con_test, "select * from annotation_history")
+dbGetQuery(con_fft, "select * from annotation_history")
 ```
 
 
