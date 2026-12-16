@@ -72,7 +72,7 @@ maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
 maize_qtofneg <- file.path(destdir, "maize_qtofneg.sqlite")
 
 #herbacetin compound
-hdg_ftneg <- here("data", "new_compid", "herba.sqlite")
+hdg_ftneg <- file.path(destdir, "herba.sqlite")
 
 # Flax query databases
 flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
@@ -1673,7 +1673,7 @@ As `MultMatchCID_Spectra()` retrieves both query and target spectra from the sam
 As the retention times in both databases are expressed in minutes, no retention time conversion is required.
 
 ```{r}
-ftflax_maize_hdg_sql <- here("data", "new_compid", "ftflax_maize_hdg.sqlite")
+ftflax_maize_hdg_sql <- file.path(destdir, "ftflax_maize_hdg.sqlite")
 
 if (!file.exists(ftflax_maize_hdg_sql)) {
     merge_databases(
