@@ -5,13 +5,12 @@
 #' spectral matches stored in \code{msms_spectrum}. The assigned name has
 #' the form \code{!match_common!match_score!match_name}.
 #'
-#' @details
-#' Matches are filtered by query spectrum type, MS level, and compound
-#' identifier. A match must have a usable compound name, a match score,
-#' and a matched peak count. For each eligible compound, the function
-#' selects the match with the highest \code{match_score}. Ties are resolved
-#' by the highest \code{match_common} (number of matched peaks), followed
-#' by the lowest query \code{spectrum_id}.
+#' @details Matches are filtered by query spectrum type, MS level, experiment
+#' identifier, and compound identifier. A match must have a usable compound
+#' name, a match score, and a matched peak count. For each eligible compound,
+#' the function selects the match with the highest \code{match_score}. Ties are
+#' resolved by the highest \code{match_common} (number of matched peaks),
+#' followed by the lowest query \code{spectrum_id}.
 #'
 #' By default, only compounds with \code{annotation_status = "missing"}
 #' are eligible. With \code{overwrite = TRUE}, compounds with provisional
@@ -35,13 +34,18 @@
 #' when no eligible matches are found.
 #'
 #' @param con_merged Open writable DBI connection to a SQLite DynLib database.
-#' @param spectrum_type Single query spectrum type to consider.
+#' @param spectrum_type Character vector specifying one or more query
+#'   spectrum types to consider. When multiple spectrum types are supplied,
+#'   the best spectral match for each compound is selected across all
+#'   specified spectrum types.
 #' @param msLevel Query MS level. Defaults to \code{2}. Use \code{NULL}
 #'   to consider all MS levels.
 #' @param compound_id Optional vector of compound identifiers. Use
 #'   \code{NULL} to consider all compounds.
 #' @param overwrite Logical value indicating whether existing provisional
 #'   names can be replaced. Defaults to \code{FALSE}.
+#' @param expid Optional vector of experiment identifiers.
+#'   Use \code{NULL} (default) to consider all experiments.
 #'
 #' @return Invisibly returns the number of compounds whose names were
 #'   updated and recorded in \code{annotation_history}.
@@ -52,12 +56,13 @@ adding_Names_SQL <- function(
     spectrum_type,
     msLevel = 2,
     compound_id = NULL,
+    expid = NULL,
     overwrite = FALSE
 ) {
   if (missing(spectrum_type) || !is.character(spectrum_type) ||
-      length(spectrum_type) != 1L || is.na(spectrum_type) ||
-      !nzchar(trimws(spectrum_type))) {
-    stop("spectrum_type must be a single non-empty character value.")
+      length(spectrum_type) == 0L || anyNA(spectrum_type) ||
+      any(!nzchar(trimws(spectrum_type)))) {
+    stop("spectrum_type must be a non-empty character vector.")
   }
   if (!is.null(msLevel) && (length(msLevel) != 1L || is.na(msLevel))) {
     stop("msLevel must be a single MS level or NULL.")
@@ -108,12 +113,20 @@ adding_Names_SQL <- function(
       WHERE s.match_name IS NOT NULL
         AND s.match_common IS NOT NULL
         AND s.match_score IS NOT NULL
-      ORDER BY c.compound_id, s.match_score DESC,
-               s.match_common DESC, s.spectrum_id
+      ORDER BY c.compound_id, s.match_common DESC,
+               s.match_score DESC, s.spectrum_id
     "))
     
-    if (nrow(candidates) && !spectrum_type %in% candidates$spectrum_type) {
-      stop("Unknown spectrum_type: ", spectrum_type)
+    available_types <- DBI::dbGetQuery(con_merged, "
+    SELECT DISTINCT spectrum_type
+    FROM msms_spectrum
+")$spectrum_type
+    
+    unknown_types <- setdiff(spectrum_type, available_types)
+    
+    if (length(unknown_types) > 0L) {
+      stop("Unknown spectrum_type: ",
+           paste(unknown_types, collapse = ", "))
     }
     candidates$match_name <- trimws(candidates$match_name, whitespace = "[\\h\\v]")
     eligible_status <- if (overwrite) c("missing", "provisional") else "missing"
@@ -124,6 +137,7 @@ adding_Names_SQL <- function(
     
     if (!is.null(msLevel)) keep <- keep & candidates$ms_level %in% msLevel
     if (!is.null(compound_id)) keep <- keep & candidates$compound_id %in% compound_id
+    if (!is.null(expid)) keep <- keep & candidates$expid %in% expid
     candidates <- candidates[keep, , drop = FALSE]
     candidates <- candidates[!duplicated(candidates$compound_id), , drop = FALSE]
     
