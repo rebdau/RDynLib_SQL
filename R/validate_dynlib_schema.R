@@ -29,7 +29,7 @@
 #'
 #' @author Ahlam Mentag, Rebecca Dauwe
 #' @export
-validate_dynlib_schema <- function(db_file, schema_file = "dynlib-v1.yaml") {
+validate_dynlib_schema <- function(db_file, schema_file = "dynlib_ftms.yaml") {
   schema <- yaml::read_yaml(schema_file)
   if (!is.list(schema$tables) || !length(schema$tables)) {
     stop("The schema must define at least one table.", call. = FALSE)

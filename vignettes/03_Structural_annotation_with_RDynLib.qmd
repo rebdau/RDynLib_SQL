@@ -123,7 +123,7 @@ Here, to prepare the **reference library** for FTneg spectral matching, we exten
 As retention times are expressed in minutes in both databases, no retention time unit conversion is required (`convert_add_rt = FALSE`).
 
 ```{r}
-target_DL_FTneg <- here("data", "ahlam", "FTneg_maize_hdg.sqlite")
+target_DL_FTneg <- file.path(destdir, "FTneg_maize_hdg.sqlite")
 
 # Merge the databases if the merged database does not already exist
 if (!file.exists(target_DL_FTneg)) {
