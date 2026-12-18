@@ -28,7 +28,9 @@
 #'
 #' @param ref_db Path to the reference SQLite file.
 #' @param target_db Path to the target SQLite file.
-#' @param assoc_path Path to the .txt alignment file.
+#' @param Assoc A data frame containing experiment associations or a
+#'   character string specifying the path to a tab-separated
+#'   association file.
 #' @return A list with `counts` for evaluated status combinations,
 #'   `transfers` for eligible proposals, `conflicts` for curated
 #'   disagreements, `ambiguous` for blocked proposals, and `applied`
@@ -36,8 +38,8 @@
 #'   
 #' @author Ahlam Mentag
 #' @export
-transfer_annotation_SQL <- function(ref_db, target_db, assoc_path) {
-  alignment <- .transfer_alignment(ref_db, target_db, assoc_path)
+transfer_annotation_SQL <- function(ref_db, target_db, Assoc) {
+  alignment <- .transfer_alignment(ref_db, target_db, Assoc)
   plan <- .transfer_run(alignment)
   result <- c(plan$result, list(applied = 0L))
   print(plan$result)

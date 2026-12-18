@@ -2,29 +2,75 @@
 % Please edit documentation in R/adding_Names_SQL.R
 \name{adding_Names_SQL}
 \alias{adding_Names_SQL}
-\title{adding names from a similarity table to the 'name' column in a sql
-database.}
+\title{Add provisional compound names from spectral matches}
 \usage{
-adding_Names_SQL(con_merged, sim_table)
+adding_Names_SQL(
+  con_merged,
+  spectrum_type,
+  msLevel = 2,
+  compound_id = NULL,
+  expid = NULL,
+  overwrite = FALSE
+)
 }
 \arguments{
-\item{con_merged}{'character(1)' connection to the sqlite database.}
+\item{con_merged}{Open writable DBI connection to a SQLite DynLib database.}
 
-\item{sim_table}{'character(1)' path to the similarity table with the matches
-of some compounds.
+\item{spectrum_type}{Character vector specifying one or more query
+spectrum types to consider. When multiple spectrum types are supplied,
+the best spectral match for each compound is selected across all
+specified spectrum types.}
 
-@return fill the 'name' column in the ms_compounds table the names from
-similar compounds.
+\item{msLevel}{Query MS level. Defaults to \code{2}. Use \code{NULL}
+to consider all MS levels.}
 
-@import DBI
-@import dplyr
-@import tools
+\item{compound_id}{Optional vector of compound identifiers. Use
+\code{NULL} to consider all compounds.}
 
-@author Ahlam Mentag
+\item{expid}{Optional vector of experiment identifiers.
+Use \code{NULL} (default) to consider all experiments.}
 
-@export}
+\item{overwrite}{Logical value indicating whether existing provisional
+names can be replaced. Defaults to \code{FALSE}.}
+}
+\value{
+Invisibly returns the number of compounds whose names were
+updated and recorded in \code{annotation_history}.
 }
 \description{
-adding names from a similarity table to the 'name' column in a sql
-database.
+Assigns provisional names to compounds in \code{ms_compound} using
+spectral matches stored in \code{msms_spectrum}. The assigned name has
+the form \code{!match_common!match_score!match_name}.
+}
+\details{
+Matches are filtered by query spectrum type, MS level, experiment
+identifier, and compound identifier. A match must have a usable compound
+name, a match score, and a matched peak count. For each eligible compound,
+the function selects the match with the highest \code{match_score}. Ties are
+resolved by the highest \code{match_common} (number of matched peaks),
+followed by the lowest query \code{spectrum_id}.
+
+By default, only compounds with \code{annotation_status = "missing"}
+are eligible. With \code{overwrite = TRUE}, compounds with provisional
+annotations are also eligible. Curated annotations are always excluded.
+For a provisional compound, the function skips the selected match if
+the generated name is already assigned, or if a spectral matching
+history row already records the same recipient compound, reference
+compound accession, and generated name. If the selected match is
+skipped, the function does not use a lower-ranked match.
+
+Each successful update sets \code{annotation_status} to
+\code{"provisional"} and inserts a row into \code{annotation_history}
+with \code{annotation_type = "spectral matching"}. The row stores the
+previous and new names and statuses, along with reference provenance
+when available. Spectral match evidence is stored as JSON in
+\code{description}. The \code{author} and \code{references} fields are
+stored as SQL \code{NULL}. Compound updates and history inserts are
+committed in the same transaction.
+
+The function creates \code{annotation_history} if it is absent, including
+when no eligible matches are found.
+}
+\author{
+Ahlam Mentag, Rebecca Dauwe
 }

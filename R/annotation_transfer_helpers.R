@@ -1,52 +1,48 @@
-#' @title Transfer annotations between aligned SQLite databases
-#' @description Previews bidirectional transfers for the accession pairs in a
-#'   TSV alignment. In interactive sessions, type \code{yes} to apply them.
-#' @param ref_db Path to the reference SQLite file.
-#' @param target_db Path to the target SQLite file.
-#' @param assoc_path Path to the TSV alignment file.
-#' @return A list with preview tables and the number of transfers applied.
-#' @author Ahlam Mentag
-#' @export
-transfer_annotation_SQL <- function(ref_db, target_db, assoc_path) {
-  alignment <- .transfer_alignment(ref_db, target_db, assoc_path)
-  plan <- .transfer_run(alignment)
-  result <- c(plan$result, list(applied = 0L))
-  print(plan$result)
-  
-  if (!interactive() || !length(plan$writes)) return(result)
-  
-  answer <- readline("Type 'yes' to apply these transfers: ")
-  if (!identical(tolower(trimws(answer)), "yes")) return(result)
-  
-  result$applied <- .transfer_run(alignment, previous = plan)
-  result
-}
-
 #' @title Read a compound alignment
 #'
-#' @description Validates the required TSV columns and resolves the reference
-#' and target database paths.
+#' @description Validates experiment associations supplied as a data
+#'   frame or a tab-separated file and resolves the reference and
+#'   target database paths.
 #'
 #' @param ref_db Path to the reference SQLite database.
 #' @param target_db Path to the target SQLite database.
-#' @param assoc_path Path to the tab-separated alignment file.
+#' @param Assoc A data frame containing experiment associations or
+#'   the path to a tab-separated association file.
 #' @return A list of alignment rows, database paths, and supporting column
 #'   names.
 #' @author Ahlam Mentag
 #' @noRd
-.transfer_alignment <- function(ref_db, target_db, assoc_path) {
-  Assoc <- utils::read.table(
-    assoc_path, header = TRUE, sep = "\t", stringsAsFactors = FALSE,
-    colClasses = "character", check.names = FALSE, na.strings = character(),
-    quote = "\"", comment.char = "", fill = TRUE
-  )
+.transfer_alignment <- function(ref_db, target_db, Assoc) {
+  
+  if (is.data.frame(Assoc)) {
+    Assoc <- as.data.frame(Assoc)
+  } else if (is.character(Assoc) &&
+             length(Assoc) == 1L &&
+             !is.na(Assoc) &&
+             file.exists(Assoc)) {
+    
+    Assoc <- utils::read.table(
+      Assoc, header = TRUE, sep = "\t",
+      stringsAsFactors = FALSE,
+      colClasses = "character",
+      check.names = FALSE,
+      na.strings = character(),
+      quote = "\"", comment.char = "", fill = TRUE
+    )
+    
+  } else {
+    stop("Assoc must be a data frame or a valid association file path.")
+  }
   identifiers <- c("compound_accession", "experiment_accession", "instrument", "mode")
   required <- c(paste0("ref_", identifiers), paste0("target_", identifiers))
   if (anyDuplicated(names(Assoc))) stop("Alignment column names must be unique.")
   absent <- setdiff(required, names(Assoc))
   if (length(absent)) stop("Missing alignment columns: ", paste(absent, collapse = ", "))
   
-  Assoc[required] <- lapply(Assoc[required], trimws)
+  Assoc[required] <- lapply(
+    Assoc[required],
+    function(x) trimws(as.character(x))
+  )
   if (any(.transfer_missing_value(unlist(Assoc[required], use.names = FALSE)))) {
     stop("Alignment accessions, instruments, and modes must be present.")
   }
