@@ -65,14 +65,14 @@ We first specify the paths to the downloaded databases.
 #| warning: false
 
 # Directory containing the downloaded databases
-destdir <- here::here("data/new_compid")
+destdir <- here::here("data")
 
 # Maize reference databases
 maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
 maize_qtofneg <- file.path(destdir, "maize_qtofneg.sqlite")
 
 #herbacetin compound
-hdg_ftneg <- file.path(destdir, "herba.sqlite")
+hdg_ftneg <- here("data", "herba.sqlite")
 
 # Flax query databases
 flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
@@ -123,7 +123,7 @@ Here, to prepare the **reference library** for FTneg spectral matching, we exten
 As retention times are expressed in minutes in both databases, no retention time unit conversion is required (`convert_add_rt = FALSE`).
 
 ```{r}
-target_DL_FTneg <- file.path(destdir, "FTneg_maize_hdg.sqlite")
+target_DL_FTneg <- here("data", "FTneg_maize_hdg.sqlite")
 
 # Merge the databases if the merged database does not already exist
 if (!file.exists(target_DL_FTneg)) {
@@ -133,7 +133,24 @@ merge_databases(
     output_db = target_DL_FTneg
 )
 }
+```
 
+We validate the schema of the merged database before proceeding.
+
+```{r}
+# Schema definition files
+schema_ftms <- here::here("data", "dynlib_ftms.yaml")
+schema_qtof <- here::here("data", "dynlib_qtof.yaml")
+
+# Validate FTMS database
+validate_dynlib_schema(
+    target_DL_FTneg,
+    schema_file = schema_ftms
+)
+```
+
+Establish connection to the merged reference database:
+```{r}
 con_merged <- dbConnect(SQLite(), target_DL_FTneg)
 
 ```
@@ -190,26 +207,32 @@ table(ft_metadata$spectrum_type, ft_metadata$msLevel)
 In addition to the individual MS2, MS3 and MS4 spectra, the FTneg DynLib databases contain `pseudo_MS2` spectra. These combine fragment ions from all MSⁿ levels of a fragmentation tree into a single spectrum, summing the intensities of matching fragment ions. The resulting composite spectra are assigned MS level 2.
 
 By integrating fragmentation information across MSⁿ levels, this representation may facilitate comparisons with conventional MS/MS spectra acquired on other mass spectrometry platforms.
+
 ### Counting reference spectra eligible for spectral similarity searching
 
-The `similarity_RDynLib_match()` function only considers **reference spectra associated with known compounds**, i.e. compounds for which a name has been assigned. Compounds with names starting with `!` are also excluded, as these correspond to tentative partial characterizations assigned solely on the basis of spectral matching, without subsequent curation (see **Compound annotation** section below).
-To assess the spectral coverage of the reference library, we count the spectra of each MS level and spectrum type, distinguishing between spectra associated with compounds that are eligible for spectral similarity searching (Known) and those that are not (Unknown).
+The eligibility of reference spectra for spectral similarity searching
+is determined by the `annotation_status` of the associated compounds.
+Only spectra associated with curated compounds
+(`annotation_status = "curated"`) are eligible for spectral similarity
+searching with `similarity_RDynLib_match()`.
+
+To assess the spectral coverage of the reference library, we count
+the spectra of each MS level and spectrum type, distinguishing
+between eligible spectra (curated compounds) and non-eligible
+spectra (compounds with provisional or missing annotations).
 
 ```{r}
 ft_reference <- as.data.frame(spectraData(
     sp_maize_hdg,
-    columns = c("msLevel", "spectrum_type", "name")
+    columns = c("msLevel", "spectrum_type", "annotation_status")
 ))
 
-ft_reference$name <- trimws(ft_reference$name)
 
 # Classify compound names
-ft_reference$name_type <- ifelse(
-    is.na(ft_reference$name) | 
-    toupper(ft_reference$name) %in% c("", "NULL", "NA", "N/A") |
-    startsWith(ft_reference$name, "!"),
-    "Unknown",
-    "Known"
+ft_reference$eligibility <- ifelse(
+    ft_reference$annotation_status == "curated",
+    "Eligible",
+    "Not eligible"
 )
 
 # Combine MS level and spectrum type
@@ -220,7 +243,7 @@ ft_reference$spectrum_category <- ifelse(
 )
 
 # Count spectra
-table(ft_reference$name_type,factor(ft_reference$spectrum_category))
+table(ft_reference$eligibility,factor(ft_reference$spectrum_category))
 ```
 
 
@@ -436,7 +459,7 @@ Note that storing spectral matching results does not modify the structural annot
 
 In FT-MSⁿ data, first-order fragmentation may correspond to the dissociation of an adduct, so that only the second order fragmentation becomes structurally informative.
 
-Alternatively, higher-order fragmentation spectra may correspond to the fragmentation of a structural entity that can exist as an independent metabolite in the reference database. Comparing spectra acquired at different MS levels can therefore provide evidence for the presence of shared structural entities.
+Alternatively, higher-order fragmentation spectra may reflect the fragmentation of a structural moiety that is shared with other metabolites or exists as an independent metabolite in the reference database. Comparing spectra acquired at different MS levels can therefore facilitate the partial structural characterization of unknown metabolites even when their intact molecular structures are not represented in the reference database.
 
 Here, we search the flax seed MS3 spectra against the MS2 spectra of the reference DynLib database. As the precursor m/z values of the query MS3 spectra were obtained from unit-resolution fragmentation spectra, we use an additional absolute precursor mass tolerance of 0.5 Da.
 
@@ -732,22 +755,18 @@ We also determine the number of reference spectra eligible for spectral similari
 ```{r}
 maize_ms2 <- filterMsLevel(sp_qtmaize, 2L)
 
-maize_metadata <- as.data.frame(spectraData(
+qtof_reference <- as.data.frame(spectraData(
     maize_ms2,
-    columns = c("spectrum_type", "name")
+    columns = c("spectrum_type", "annotation_status")
 ))
 
-maize_metadata$name <- trimws(maize_metadata$name)
-
-maize_metadata$name_type <- ifelse(
-    is.na(maize_metadata$name) |
-        toupper(maize_metadata$name) %in% c("", "NULL", "NA", "N/A") |
-        startsWith(maize_metadata$name, "!"),
-    "Unknown",
-    "Known"
+qtof_reference$eligibility <- ifelse(
+    qtof_reference$annotation_status == "curated",
+    "Eligible",
+    "Not eligible"
 )
 
-table(maize_metadata$name_type, maize_metadata$spectrum_type)
+table(qtof_reference$eligibility, qtof_reference$spectrum_type)
 ```
 
 Here, we compare both types of composite query spectra with the 435 structurally annotated individual MS2 spectra of the maize reference database.
@@ -909,7 +928,7 @@ length(flax_qtofneg_compounds_DLmatch_all_ind)
 ```
 ### Comparing the results obtained with different spectrum types
 
-To evaluate the complementarity of the two types of composite spectra for spectral similarity searching, we compare the sets of query compounds for which a spectral match was retained.
+To evaluate the complementarity of the two types of composite spectra for spectral similarity searching, we compare the sets of query compounds for which a spectral match was retained. The results are returned as local compound_id identifiers.
 
 ```{r}
 # Compounds matched using both spectrum types
@@ -951,7 +970,7 @@ get_expid(flax_ftneg)
 Here, we export the `pseudo_MS2` spectra of experiment 266 for spectral similarity searching against public MS/MS spectral libraries.
 
 ```{r}
-ft_pseudoMS2 <- here("data","new_compid", "ft_pseudo_MS2_MS2.mgf")
+ft_pseudoMS2 <- here("data", "ft_pseudo_MS2_MS2.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_ftneg,
@@ -987,7 +1006,7 @@ for (i in seq_len(nrow(type.level))) {
         level <- colnames(type.level)[j]
 
         output <- here(
-            "data", "new_compid",
+            "data", 
             paste0("ft_", type, "_MS", level, ".mgf")
         )
 
@@ -1005,7 +1024,7 @@ for (i in seq_len(nrow(type.level))) {
 Alternatively, `sql_to_mgf()` allows multiple spectrum types, MS levels and experiments to be exported into a single MGF file. Setting `expid = NULL` includes all available experiments.
 
 ```{r}
-ft_multi <- here("data", "new_compid", "ft_multi_exp_types.mgf")
+ft_multi <- here("data", "ft_multi_exp_types.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_ftneg,
@@ -1026,7 +1045,7 @@ get_expid(flax_qtofneg)
 
 ```{r}
 # Export all_energies spectra
-qt_assembled <- here("data", "new_compid", "qt_assembled.mgf")
+qt_assembled <- here("data", "qt_assembled.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_qtofneg,
@@ -1037,7 +1056,7 @@ sql_to_mgf(
 )
 
 # Export same_energy spectra
-qt_single_energy <- here("data", "new_compid", "qt_same_energy.mgf")
+qt_single_energy <- here("data", "qt_same_energy.mgf")
 
 sql_to_mgf(
     sqlite_path = flax_qtofneg,
@@ -1089,7 +1108,7 @@ We first import the GNPS spectral matching results obtained with the FTneg `pseu
 
 ```{r}
 gnps_matches <- read_tsv(
-    here("data", "new_compid", "matches_gnps_ft_pseudo.tsv"),
+    here("data", "matches_gnps_ft_pseudo.tsv"),
     show_col_types = FALSE
 )
 
@@ -1166,7 +1185,7 @@ To evaluate the contribution of the `pseudo_MS2` representation to spectral simi
 
 ```{r}
 gnps_matches2 <- read_tsv(
-    here("data", "new_compid","ftms_indivi_MS2_tsv.tsv"),
+    here("data", "ftms_indivi_MS2_tsv.tsv"),
     show_col_types = FALSE
 )
 
@@ -1230,7 +1249,7 @@ We apply the same procedure to the GNPS spectral matching results obtained with 
 
 ```{r}
 gnps_qt_all_matches <- read_tsv(
-    here("data", "new_compid", "qtof_merged_gnps.tsv"),
+    here("data", "qtof_merged_gnps.tsv"),
     show_col_types = FALSE
 )
 
@@ -1292,7 +1311,7 @@ length(flax_qtneg_compounds_gnpsmatch_all)
 
 ```{r}
 gnps_qt_same_matches <- read_tsv(
-    here("data", "new_compid", "qtof_same_gnps.tsv"),
+    here("data",  "qtof_same_gnps.tsv"),
     show_col_types = FALSE
 )
 
@@ -1463,19 +1482,27 @@ flax_ftneg_compounds_DLmatch_MSn_additional <- setdiff(
 length(flax_ftneg_compounds_DLmatch_MSn_additional)
 ```
 
-Similarly, we determine how many additional query compounds yield GNPS spectral matches when using the `pseudo_MS2` representation rather than individual MS2 spectra.
+Similarly, we determine how many additional query compounds yield GNPS spectral matches when using the `pseudo_MS2` representation rather than individual MS2 spectra, and vice versa.
 
 ```{r}
+# Compounds matched exclusively using pseudo-MS2 spectra
 flax_ftneg_compounds_GNPSmatch_PseudoMS2_additional <- setdiff(
     flax_ftneg_compounds_GNPSmatch_PseudoMS2,
     flax_ftneg_compounds_GNPSmatch_MS2
 )
 
 length(flax_ftneg_compounds_GNPSmatch_PseudoMS2_additional)
+
+# Compounds matched exclusively using individual MS2 spectra
+flax_ftneg_compounds_GNPSmatch_MS2_additional <- setdiff(
+    flax_ftneg_compounds_GNPSmatch_MS2,
+    flax_ftneg_compounds_GNPSmatch_PseudoMS2
+)
+
+length(flax_ftneg_compounds_GNPSmatch_MS2_additional)
 ```
 
-These comparisons illustrate the contribution of complementary fragmentation representations and higher-order spectral comparisons to the number of compounds for which spectral evidence is available.
-
+These comparisons illustrate the value of combining complementary fragmentation information acquired on different analytical platforms, or, by extension, in different ionization modes and under different acquisition conditions. This is a **central concept of DynLib: collecting and associating complementary spectral information for individual metabolites to increase the coverage and depth of their structural characterization.**
 
 ### Combining DynLib and GNPS spectral matching results
 
@@ -1561,119 +1588,120 @@ data.frame(
 )
 ```
 
-These sets of matched compounds will subsequently be compared with the FTneg–QTOFneg alignment results to investigate the overlap between the two analytical platforms and assess the consistency of spectral matching results across datasets.
+These sets of matched compounds will subsequently be compared with the **FTneg–QTOFneg alignment** results to **investigate the overlap between the two analytical platforms** and assess the consistency of spectral matching results across datasets.
 
 ## Combining spectral matching results across analytical platforms
 
-The alignment of chromatographic features between the flax seed FTneg and QTOFneg DynLib databases is performed in the `03_Cross_experiment_feature_alignment.qmd` workflow.
+### Retrieving cross-platform associated compounds
+To identify compounds for which potentially complementary spectral information is available from both analytical platforms, we retrieve the aligned counterparts of FTneg and QTOFneg compounds for which spectral matches were obtained.
 
-Here, we use the resulting alignment to investigate the complementarity of FT-MSⁿ and QTOF-MS/MS spectral data for metabolite structural annotation.
+The association file (`experiment_associations.txt`) was generated by
+aligning the flax FTneg and QTOFneg experiments across DynLib databases,
+as described in the [Experiment alignment with RDynLib](02_Experiment_alignment_with_RDynLib.qmd) workflow.
 
-### Importing alignment results
+Using `getAlignedCompounds()`, we first retrieve the QTOFneg counterparts
+of the FTneg compounds with spectral matches.
 
 ```{r}
-assoc_path <- here("data", "flax_alignment_accessions.txt")
-alignment <- read.delim(assoc_path, colClasses = "character")
+aligned_ft_qtof <- getAlignedCompounds(
+    compound_id = as.numeric(flax_ftneg_compounds_all_matches),
+    db_path = flax_ftneg,
+    Assoc = here("data", "experiment_associations.txt"),
+    target_db_path = flax_qtofneg
+)
 
-# Retain one row per distinct FTneg–QTOFneg pair
-assoc <- unique(data.frame(
-    ft_id = alignment$ref_compound_accession,
-    qt_id = alignment$target_compound_accession
+aligned_ft_qtof
+```
+
+We retrieve the FTneg counterparts of the QTOFneg compounds
+with spectral matches.
+
+```{r}
+aligned_qtof_ft <- getAlignedCompounds(
+    compound_id = as.numeric(flax_qtofneg_compounds_all_matches),
+    db_path = flax_qtofneg,
+    Assoc = here("data", "experiment_associations.txt"),
+    target_db_path = flax_ftneg
+)
+
+aligned_qtof_ft
+```
+
+### Comparing spectral matching results across analytical platforms
+
+We combine the associations retrieved in both directions and remove
+duplicate FTneg–QTOFneg compound pairs.
+
+```{r}
+assoc <- unique(rbind(
+    data.frame(
+        ft_id = aligned_ft_qtof$query_compound_id,
+        qt_id = aligned_ft_qtof$compound_id
+    ),
+    data.frame(
+        ft_id = aligned_qtof_ft$compound_id,
+        qt_id = aligned_qtof_ft$query_compound_id
+    )
 ))
 
-head(assoc)
+# Total number of distinct aligned compound pairs
 nrow(assoc)
 ```
 
-### Comparing spectral matching results
-
-Using the sets of compound identifiers retained from the DynLib and GNPS spectral similarity searches, we determine whether aligned compounds yielded spectral matches in one or both datasets.
+We determine whether spectral matches were obtained for both compounds
+of each aligned pair or exclusively on one analytical platform.
 
 ```{r}
-# Compound IDs associated with retained spectral matches
-ft_matched <- as.character(flax_ftneg_compounds_all_matches)
-qt_matched <- as.character(flax_qtofneg_compounds_all_matches)
+ft_match <- assoc$ft_id %in% flax_ftneg_compounds_all_matches
+qt_match <- assoc$qt_id %in% flax_qtofneg_compounds_all_matches
 
-# Matched compounds with at least one aligned partner
-ft_aligned <- intersect(ft_matched, assoc$ft_id)
-qt_aligned <- intersect(qt_matched, assoc$qt_id)
-
-# Aligned pairs with retained spectral matches in both datasets
-both <- subset(
-    assoc,
-    ft_id %in% ft_matched & qt_id %in% qt_matched
+assoc$match_status <- ifelse(
+    ft_match & qt_match, "Both",
+    ifelse(ft_match, "FTneg only", "QTOFneg only")
 )
 
-# Matched compounds with an aligned partner,
-# but without a retained spectral match for any aligned partner
-ft_only <- setdiff(ft_aligned, both$ft_id)
-qt_only <- setdiff(qt_aligned, both$qt_id)
+# Number of compound pairs in each category
+table(assoc$match_status)
 ```
 
-We summarize the results separately for the two analytical platforms.
+We retrieve the compound identifiers of the aligned pairs in each
+category.
 
 ```{r}
-data.frame(
-    Dataset = c("FTneg", "QTOFneg"),
-    Matched_compounds = c(
-        length(ft_matched),
-        length(qt_matched)
-    ),
-    With_aligned_partner = c(
-        length(ft_aligned),
-        length(qt_aligned)
-    ),
-    With_matched_aligned_partner = c(
-        length(unique(both$ft_id)),
-        length(unique(both$qt_id))
-    ),
-    Without_matched_aligned_partner = c(
-        length(ft_only),
-        length(qt_only)
-    ),
-    Without_aligned_partner = c(
-        length(setdiff(ft_matched, ft_aligned)),
-        length(setdiff(qt_matched, qt_aligned))
-    )
-)
+# Spectral matches on both platforms
+subset(assoc, match_status == "Both")
+
+# Spectral matches only in FTneg
+subset(assoc, match_status == "FTneg only")
+
+# Spectral matches only in QTOFneg
+subset(assoc, match_status == "QTOFneg only")
 ```
 
-We retrieve the aligned compound pairs for which spectral matches were retained in both datasets.
 
-```{r}
-both
-```
+Alignment of the FTneg and QTOFneg experiments revealed the complementarity of the two acquisition methods. Among the 26 aligned compound pairs, three compounds yielded high-scoring spectral matches exclusively from QTOF MS/MS spectra, whereas sixteen compounds yielded high-scoring matches exclusively from ion-trap MS2, MS3, MS4 or pseudo-MS2 spectra. Seven aligned compound pairs exhibited high-scoring spectral matches in both datasets. These results highlight the complementary annotation capabilities of FT-MSⁿ and QTOF-MS/MS, suggesting that combining both acquisition methods can improve spectral annotation coverage.
 
-We also retrieve the aligned compound pairs for which spectral matches were retained exclusively in one of the two datasets.
 
-```{r}
-# Spectral matches retained only in FTneg
-subset(assoc, ft_id %in% ft_only)
-
-# Spectral matches retained only in QTOFneg
-subset(assoc, qt_id %in% qt_only)
-```
-
-Alignment of the FTneg and QTOFneg experiments revealed the complementarity of the two acquisition methods. Among the 30 aligned compound pairs, three QTOFneg compounds yielded high-scoring spectral matches exclusively from QTOF MS/MS spectra, whereas three FTneg compounds yielded high-scoring matches exclusively from ion-trap MS2 or MS3 spectra. Notably, no aligned compound pair exhibited high-scoring spectral matches in both datasets. These results highlight the complementary annotation capabilities of FT-MSⁿ and QTOF-MS/MS, suggesting that combining both acquisition methods can improve spectral annotation coverage.
-
-TODO: Update number with revised selection criteria
 # Extending the in-house DynLib database
-# Compound-specific spectral similarity searching against DynLib
 
-While `similarity_RDynLib_match()` performs batch spectral similarity searches between two spectral datasets, `MultMatchCID_Spectra()` allows a more detailed investigation of the fragmentation spectra associated with a selected compound.
+In the preceding sections, we performed batch spectral similarity
+searches against the in-house DynLib reference databases and external
+spectral libraries.
 
-The function compares selected fragmentation spectra of a compound against spectra associated with characterized compounds within the same DynLib database. Query and target spectra can be selected independently according to their spectrum type, MS level and ionization mode. Multiple MS levels can be selected simultaneously, allowing the fragmentation spectra of a compound to be compared with reference spectra acquired at different MS levels.
+For more detailed structural investigations, we now integrate the flax
+seed FTneg dataset into the in-house DynLib database, allowing
+**compound-specific spectral similarity searches within a single database.**
 
-Unlike `similarity_RDynLib_match()`, which returns the best reference match per query spectrum, `MultMatchCID_Spectra()` returns all spectral matches meeting the specified selection criteria. This facilitates the exploration of alternative candidate structures and potentially shared structural entities.
+## Merging the query and reference FTneg databases
 
-## Preparing the merged DynLib database
+We merge the flax seed FTneg DynLib database with the previously merged
+maize and HDG reference database.
 
-As `MultMatchCID_Spectra()` retrieves both query and target spectra from the same `Spectra` object, we first merge the flax seed FTneg DynLib database with the previously merged maize and HDG reference database.
-
-As the retention times in both databases are expressed in minutes, no retention time conversion is required.
+As the retention times in both databases are expressed in minutes,
+no retention time conversion is required.
 
 ```{r}
-ftflax_maize_hdg_sql <- file.path(destdir, "ftflax_maize_hdg.sqlite")
+ftflax_maize_hdg_sql <- here("data", "ftflax_maize_hdg.sqlite")
 
 if (!file.exists(ftflax_maize_hdg_sql)) {
     merge_databases(
@@ -1682,7 +1710,71 @@ if (!file.exists(ftflax_maize_hdg_sql)) {
         output_db = ftflax_maize_hdg_sql
     )
 }
+```
 
+We validate the schema of the merged database before proceeding.
+
+```{r}
+validate_dynlib_schema(
+    ftflax_maize_hdg_sql,
+    schema_file = schema_ftms
+)
+```
+## Merging the QTOFneg databases
+
+Similarly, we integrate the flax QTOFneg experiment into the
+in-house QTOFneg DynLib database.
+
+
+```{r}
+qtofflax_maize_sql <- here("data", "qtofflax_maize.sqlite")
+
+if (!file.exists(qtofflax_maize_sql)) {
+    merge_databases(
+        main_db = maize_qtofneg,
+        add_db = flax_qtofneg,
+        output_db = qtofflax_maize_sql  
+    )
+}
+```
+
+We validate the schema of the merged database before proceeding.
+
+```{r}
+validate_dynlib_schema(
+    qtofflax_maize_sql,
+    schema_file = schema_qtof
+)
+```
+
+```{r}
+con_qtof_all <- dbConnect(SQLite(), qtofflax_maize_sql)
+```
+
+# Compound-specific spectral similarity searching against DynLib
+
+While `similarity_RDynLib_match()` performs batch spectral similarity
+searches between two spectral datasets, `MultMatchCID_Spectra()` allows
+a more detailed investigation of the fragmentation spectra associated
+with a selected compound.
+
+The function compares selected fragmentation spectra of a compound
+against spectra associated with characterized compounds within the same
+`Spectra` object. Query and target spectra can be selected independently
+according to their spectrum type, MS level and ionization mode.
+Multiple MS levels can be selected simultaneously, allowing the
+fragmentation spectra of a compound to be compared with reference
+spectra acquired at different MS levels.
+
+Unlike `similarity_RDynLib_match()`, which returns the best reference
+match per query spectrum, `MultMatchCID_Spectra()` returns all spectral
+matches meeting the specified selection criteria. This facilitates the
+exploration of alternative candidate structures and potentially shared
+structural entities.
+
+We retrieve the spectra from the extended DynLib database.
+
+```{r}
 con_all <- dbConnect(SQLite(), ftflax_maize_hdg_sql)
 
 dy_sps <- sql_to_spectra(ftflax_maize_hdg_sql)
@@ -1690,12 +1782,22 @@ dy_sps <- sql_to_spectra(ftflax_maize_hdg_sql)
 available_spectrum_types(con_all)
 ```
 
+
 ## Selecting the query compound
 
-Here, we investigate the fragmentation spectra associated with compound 101280 in the original flax seed FTneg DynLib database.
+Herbacetin 3,8-diglucopyranoside (HDG), a known constituent of the lignan macromolecule in flax seed integuments, emerges as an interesting candidate from our spectral similarity searches. Compound 243 in the flax FTneg DynLib database yielded a promising GNPS MS2 spectral match with HDG (score: 0.80, eight matched peaks, mass deviation: 3.4 ppm). Interestingly, DynLib spectral similarity searches also revealed strong matches between higher-order fragmentation spectra of several other flax metabolites (compounds 353, 308, 252 and 356) and reference spectra of HDG, suggesting the presence of structurally related metabolites.
 
-As internal compound IDs may be reassigned during database merging, we use the compound accession to retrieve the corresponding `compound_id` in the merged DynLib database.
+Can we establish the identity of compound 243 as HDG through a more detailed investigation of its fragmentation spectra?
 
+While local compound IDs may be reassigned during database merging,
+the original compound IDs are preserved as the final component of
+the persistent compound accessions. The `accession_to_compid()`
+function allows us to retrieve the current compound IDs in a DynLib
+database using complete or partial compound accessions or original
+compound IDs.
+
+Here, we retrieve the current compound ID in the merged DynLib
+database using the original compound ID (243).
 ```{r}
 accession_to_compid(
     ftflax_maize_hdg_sql,
@@ -1762,8 +1864,7 @@ cmp_sorted <- cmp[
 
 head(cmp_sorted, 5)
 ```
-
-Among the retained spectral matches, we select the reference compound annotated as herbacetin 3,8-di-O-β-D-glucopyranoside (`compound_id = 88041`), for which the spectral comparison yielded 23 matched peak pairs.
+The spectral similarity search strongly supports our initial hypothesis: the best match is indeed obtained with HDG (compound_id = 88041), with 23 matched peak pairs and a similarity score of 0.998 between MS3 spectra of the product ion at m/z 463. To further substantiate this structural assignment, we now compare the complete MSⁿ fragmentation series of the query and reference compounds.
 
 ```{r}
 target_compound_id <- 88041
@@ -1811,24 +1912,364 @@ plotMSn(
 )
 ```
 
-The spectral similarity search identifies herbacetin 3,8-di-O-β-D-glucopyranoside, previously characterized in flaxseed and stored in DynLib, as a promising candidate for the structural annotation of the query compound. The matched MS3 spectra have the same precursor m/z values (463), with 23 matched peak pairs and a similarity score of 1.00.
 
-Visualization of the complete MSⁿ fragmentation series reveals excellent agreement between the query and reference compounds, extending beyond the individual MS3 spectral match. Both compounds exhibit the sequential loss of two hexose residues, with the formation of the monohexoside ion at m/z 463, followed by the characteristic even-electron and radical aglycone ions at m/z 301 and 300, respectively. The higher-order fragmentation spectra of these product ions also show excellent agreement. In particular, the similar relative abundances of the even-electron and radical aglycone ions provide additional structural evidence, as their intensity ratio is influenced by the hydroxylation pattern of the aglycone and the position and nature of the glycosyl substituents.
+Visualization of the complete MSⁿ fragmentation series reveals excellent agreement between the query and reference compounds, extending beyond the individual MS3 spectral match. Both compounds exhibit the sequential loss of two hexose residues, with the formation of the monohexoside ion at m/z 463, followed by the characteristic even-electron and radical aglycone ions at m/z 301 and 300, respectively. In particular, the similar relative abundances of the even-electron and radical aglycone ions provide additional structural evidence, as their intensity ratio is influenced by the hydroxylation pattern of the aglycone and the position and nature of the glycosyl substituents. The higher-order fragmentation spectra of the product ion at m/z 300, corresponding to the radical aglycone ion, also show excellent agreement. 
 
-Together with the molecular formula of the precursor ion, the identical retention times and the diagnostic fragmentation behaviour of the aglycone ions, this agreement across multiple MS levels provides strong evidence for the structural assignment of the query compound as **herbacetin 3,8-di-O-β-D-glucopyranoside**.
+Together with the molecular formula of the precursor ion, and the diagnostic fragmentation behaviour of the aglycone ions, this agreement across multiple MS levels provides strong evidence for the structural assignment of the query compound as **herbacetin 3,8-di-O-β-D-glucopyranoside**.
 
-This example illustrates how spectral similarity searching against individual fragmentation spectra, followed by detailed comparison and interpretation of the complete MSⁿ fragmentation series, can support high-confidence structural annotation of specialized metabolites.
-
-The structural characterization of a compound can serve as a starting point for the annotation of biochemically or structurally related metabolites. By constructing local metabolome networks around a characterized compound, spectral similarity searches and detailed fragmentation analyses can be directed towards neighboring nodes. This strategy allows structural information to be progressively propagated through the network, guiding the characterization of related metabolites. The construction and visualization of such networks, together with additional functionalities for spectral visualization, are illustrated in the `04_Metabolome_networks_and_spectral_visualization.qmd` workflow.
+The structural assignment of compound 243 as HDG provides a starting point for the characterization of other flax metabolites suspected to contain HDG-related structural moieties. By constructing local metabolome networks around this compound, we can guide spectral similarity searches and detailed fragmentation analyses towards structurally related metabolites. This strategy is illustrated in the `04_Metabolome_networks_and_spectral_visualization.qmd` workflow.
 
 The structural annotation and the evidence supporting the assignments are subsequently recorded in DynLib, as illustrated in the following section.
 
-REVISED TILL HERE
-# Compound annotation in RDynLib
+# Compound annotation in DynLib
+
+The structural information obtained through spectral similarity
+searching, experiment alignment and detailed interpretation of
+fragmentation spectra can be recorded in DynLib.
+
+RDynLib provides different approaches for compound annotation, ranging
+from automated assignment of provisional compound names to manual
+curation of structural annotations.
+
+## Annotation status and annotation history
+
+The current structural annotation of each compound is stored in the
+`ms_compound` table. The `annotation_status` column distinguishes
+three annotation statuses:
+
+- **missing**: no structural annotation has been assigned.
+- **provisional**: a tentative structural annotation has been assigned automatically,
+  but requires further evaluation or validation. For example, annotations automatically derived from spectral
+similarity searching or transferred between aligned experiments
+remain provisional until they have been manually curated.
+- **curated**: the structural annotation has been manually evaluated
+  and accepted based on the available structural evidence.
+
+Importantly, `annotation_status` reflects the stage of the annotation
+process, rather than the confidence level of the structural assignment.
+A curated annotation does not necessarily imply an unambiguous
+structural identification. A confidence level is assigned only during
+manual curation, based on the available structural evidence.
+
+While `ms_compound` stores the current annotation of each compound,
+the `annotation_history` table records the successive annotation
+events and their provenance.
+
+Depending on the annotation procedure, an annotation event may
+include:
+
+- The compound identifier and persistent compound accession.
+- The date and author of the annotation.
+- The type of annotation procedure.
+- The previous and newly assigned compound names.
+- The previous and new annotation statuses.
+- The origin of the transferred structural information, including
+  source database, experiment and compound accessions.
+- A description of the supporting structural evidence and references.
+
+This separation between the current annotation and its history
+ensures the traceability of structural assignments throughout the
+progressive characterization of the metabolome. For curated structural annotations in particular,
+the annotation history documents the accumulated underlying evidence and provides a basis for justifying their
+assigned confidence levels.
+
+For consistency of local compound and experiment
+identifiers across the different RDynLib workflows and
+facilitating navigation between them, we continue
+here with the individual flax FTneg and QTOFneg databases.
+It should be noted, though, that the same annotation procedures can be applied directly to
+merged DynLib databases, allowing in-house spectral libraries
+to be progressively enriched with newly characterized metabolites.
+
+
+
 ## Provisional compound annotation
 ### Assigning provisional compound names based on stored spectral matches
+The spectral matches stored earlier in the DynLib databases can
+be used to automatically assign provisional compound names using
+`adding_Names_SQL()`.
+
+Here, automatic compound annotation is restricted to MS2 spectral
+matches. Matches involving higher-order fragmentation spectra may
+reflect shared structural moieties rather than similarity between
+intact metabolites and are therefore considered during manual
+structural characterization.
+
+The function allows multiple spectrum types to be considered
+simultaneously. For each compound, the best spectral match is
+selected across the specified spectrum types, based on the number of
+matched peak pairs, followed by the spectral
+similarity score.
+
+The provisional compound name is generated according to the format
+`!match_common!match_score!match_name`, providing a direct indication
+of the spectral matching evidence supporting the annotation.
+The annotation status is set to `provisional`.
+
+By default (`overwrite = FALSE`), only compounds with missing
+annotations are considered. Existing provisional annotations can
+be replaced by setting `overwrite = TRUE`, while curated annotations
+are always preserved.
+
+Each annotation event is recorded in the `annotation_history`
+table, including the previous and newly assigned compound names
+and annotation statuses, the supporting spectral matching
+information and the provenance of the reference spectrum,
+when available.
+
+#### Flax FTneg 
+We first retrieve the experiment metadata to identify the experiment
+to be annotated. (In the flax FTneg database, there is only one experiment.)
+
+```{r}
+dbReadTable(con_fft, "experiment")
+```
+
+In the flax FTneg database, there is only one experiment, with `expid = 1`
+We inspect the spectrum types and MS levels for which spectral
+matches have been stored in the selected experiment.
+
+```{r}
+expid_ft <- 1
+
+dbGetQuery(con_fft, "
+    SELECT s.spectrum_type, s.ms_level,
+           COUNT(*) AS n_matched_spectra,
+           COUNT(DISTINCT s.compound_id) AS n_matched_compounds
+    FROM msms_spectrum s
+    JOIN ms_compound c ON s.compound_id = c.compound_id
+    WHERE c.expid = ?
+      AND s.match_name IS NOT NULL
+    GROUP BY s.spectrum_type, s.ms_level
+", params = list(expid_ft))
+```
+
+We assign provisional compound names based on the stored MS2
+spectral matches, preserving existing annotations.
+
+```{r}
+adding_Names_SQL(
+    con_fft,
+    spectrum_type = "individual",
+    msLevel = 2,
+    compound_id = NULL,
+    expid = NULL,
+    overwrite = FALSE
+)
+```
+We inspect the resulting provisional compound annotations.
+
+```{r}
+dbGetQuery(con_fft, "
+    SELECT compound_id, name, annotation_status
+    FROM ms_compound
+    WHERE annotation_status = 'provisional'
+")
+```
+
+The supporting spectral matching information and the provenance
+of the annotations can be retrieved from the `annotation_history`
+table.
+
+```{r}
+dbGetQuery(con_fft, "
+    SELECT *
+    FROM annotation_history
+    WHERE annotation_type = 'spectral matching'
+")
+```
+
+#### Flax QTOFneg
+We also add names based on spectral similarity matches in the flax seed QTOFneg Dynlib database.
+```{r}
+dbReadTable(con_fqt, "experiment")
+```
+There is only one experiment in this DynLib database. Therefore there will be no need to specify teh `expid` for adding names.
+Inspect the spectrum types and MS levels for which spectral
+matches have been stored.
+```{r}
+expid_qt <- 1
+
+dbGetQuery(con_fqt, "
+    SELECT s.spectrum_type, s.ms_level,
+           COUNT(*) AS n_matched_spectra,
+           COUNT(DISTINCT s.compound_id) AS n_matched_compounds
+    FROM msms_spectrum s
+    JOIN ms_compound c ON s.compound_id = c.compound_id
+    WHERE c.expid = ?
+      AND s.match_name IS NOT NULL
+    GROUP BY s.spectrum_type
+    ORDER BY s.ms_level, s.spectrum_type
+", params = list(expid_qt))
+```
+```{r}
+adding_Names_SQL(
+    con_fqt,
+    spectrum_type = "same_energy",
+    msLevel = 2,
+    compound_id = NULL,
+    expid = NULL,
+    overwrite = FALSE
+)
+```
 ### Transferring compound annotations between aligned databases
-### Assigning provisional compound names based on CSPPs
+
+Compound annotations can be directly transferred between aligned experiments
+using `transfer_annotation_SQL()`.
+
+Here, we use the experiment associations established in the
+[Experiment alignment with RDynLib](02_Experiment_alignment_with_RDynLib.qmd)
+workflow to transfer annotations between the flax FTneg and QTOFneg
+experiments in both directions.
+
+The use of persistent compound and experiment accessions allows
+these associations to be reused after database merging, even when
+local compound and experiment identifiers have been reassigned.
+
+Transferred annotations are assigned provisional status, irrespective
+of the annotation status of the source compound. In addition to
+compound names, available structural information can be transferred.
+Existing curated annotations are preserved, and ambiguous or
+conflicting transfer proposals are excluded.
+
+Each applied transfer is recorded in `annotation_history`, together
+with the provenance of the transferred structural information.
+
+We first retrieve the experiment associations stored in the previous
+workflow.
+
+```{r}
+assoc <- read.delim(
+    here("data", "experiment_associations.txt"),
+    colClasses = "character"
+)
+
+head(assoc)
+```
+
+We select the associations corresponding to the alignment of the
+flax FTneg and QTOFneg experiments.
+
+```{r}
+assoc_flax <- assoc |>
+    filter(
+        ref_experiment_accession == "RD-20150601-TQZQ5Z",
+        target_experiment_accession == "RD-20230611-4EXV67"
+    )
+
+nrow(assoc_flax)
+```
+
+The `transfer_annotation_SQL()` function accepts either a path to
+an association file or a data frame containing the experiment
+associations. Here, we directly supply the selected associations
+as a data frame.
+
+The function evaluates annotation transfers in both directions
+and displays a preview of the proposed transfers. In an interactive
+R session, the transfers are applied only after explicit confirmation
+by the user. In a non-interactive session, the function returns
+the preview without modifying the databases.
+
+```{r}
+stopifnot(nrow(assoc_flax) > 0)
+
+result <- transfer_annotation_SQL(
+    ref_db = flax_ftneg,
+    target_db = flax_qtofneg,
+    Assoc = assoc_flax
+)
+```
+
+The returned object contains a summary of the evaluated annotation
+status combinations, the proposed transfers, conflicts, ambiguous
+proposals and the number of applied annotation events.
+
+```{r}
+result$counts
+result$transfers
+result$conflicts
+result$ambiguous
+result$applied
+```
+
+In this example, none of the provisionally annotated compounds
+belongs to the set of 30 aligned FTneg–QTOFneg compound pairs.
+Consequently, no annotation transfers are proposed.
+
+As structural characterization progresses and additional compounds
+are annotated, the same procedure can be applied again to propagate
+structural information between the aligned experiments.
+
+### Transferring compound annotations between experiments within the same database
+
+Annotation transfers can also be performed between aligned experiments
+stored within the same DynLib database. This allows structural
+information to be propagated across experiments conducted on different
+biological samples or under different experimental conditions.
+
+Here, we illustrate this procedure using two maize leaf FTneg
+experiments for which 127 compound associations were established
+in the experiment alignment workflow.
+
+We first select the corresponding associations from the previously
+imported association table.
+
+```{r}
+assoc_maize_ft <- assoc |>
+    filter(
+        ref_experiment_accession == "SA-20260907-MWNSOO",
+        target_experiment_accession == "SA-20260907-FSWQU0"
+    )
+
+nrow(assoc_maize_ft)
+```
+
+We retrieve the experimental metadata for both experiments.
+
+```{r}
+con_maize_ft <- dbConnect(SQLite(), maize_ftneg)
+
+dbReadTable(con_maize_ft, "experiment") |>
+    filter(experiment_accession %in% c(
+        "SA-20260907-MWNSOO",
+        "SA-20260907-FSWQU0"
+    ))
+```
+
+Since both experiments are stored within the same DynLib database,
+we supply the same database path for the reference and target
+databases. As in the previous example, annotation transfers are
+evaluated in both directions.
+
+```{r}
+result_maize_ft <- transfer_annotation_SQL(
+    ref_db = maize_ftneg,
+    target_db = maize_ftneg,
+    Assoc = assoc_maize_ft
+)
+```
+
+We inspect the evaluated annotation status combinations, the
+proposed transfers and any conflicting or ambiguous annotations.
+
+```{r}
+...
+```
+
+Following confirmation of the proposed transfers in an interactive
+R session, the corresponding annotation events can be retrieved
+from the annotation history table.
+
+```{r}
+result_maize_ft$applied
+
+dbReadTable(con_maize_ft, "annotation_history") |>
+    filter(annotation_type == "alignment_based transfer")
+```
+
+REVIEWED TILL HERE
+
 ## Curated compound annotation
 
 ## Add provisional names from stored matches
