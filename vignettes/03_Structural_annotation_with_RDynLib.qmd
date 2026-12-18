@@ -72,7 +72,7 @@ maize_ftneg   <- file.path(destdir, "maize_ftneg.sqlite")
 maize_qtofneg <- file.path(destdir, "maize_qtofneg.sqlite")
 
 #herbacetin compound
-hdg_ftneg <- here("data", "herba.sqlite")
+hdg_ftneg <- file.path(destdir, "herba.sqlite")
 
 # Flax query databases
 flax_ftneg    <- file.path(destdir, "flax_ftneg.sqlite")
@@ -2102,6 +2102,8 @@ dbGetQuery(con_fqt, "
     ORDER BY s.ms_level, s.spectrum_type
 ", params = list(expid_qt))
 ```
+
+
 ```{r}
 adding_Names_SQL(
     con_fqt,
@@ -2219,7 +2221,7 @@ imported association table.
 assoc_maize_ft <- assoc |>
     filter(
         ref_experiment_accession == "SA-20260907-MWNSOO",
-        target_experiment_accession == "SA-20260907-FSWQU0"
+        target_experiment_accession == "SA-20260907-EB1A4P"
     )
 
 nrow(assoc_maize_ft)
@@ -2250,11 +2252,24 @@ result_maize_ft <- transfer_annotation_SQL(
 )
 ```
 
+The function displays a summary of the evaluated annotation status
+combinations and proposed actions before modifying the database.
+
 We inspect the evaluated annotation status combinations, the
 proposed transfers and any conflicting or ambiguous annotations.
 
 ```{r}
-...
+# Evaluated annotation status combinations
+result_maize_ft$counts
+
+# Proposed annotation transfers
+result_maize_ft$transfers
+
+# Conflicting curated annotations
+result_maize_ft$conflicts
+
+# Ambiguous annotation proposals
+result_maize_ft$ambiguous
 ```
 
 Following confirmation of the proposed transfers in an interactive
@@ -2269,6 +2284,7 @@ dbReadTable(con_maize_ft, "annotation_history") |>
 ```
 
 REVIEWED TILL HERE
+
 
 ## Curated compound annotation
 

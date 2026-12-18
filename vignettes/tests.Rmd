@@ -35,6 +35,20 @@ flax_qtofneg  <- file.path(zenodo_dir, "flax_qtofneg.sqlite")
 hdg_ftneg     <- file.path(zenodo_dir, "hdg_ftneg.sqlite")
 ```
 
+```{r}
+# Directory containing the downloaded databases
+destdir <- here::here("data/new_compid")
+
+# Maize reference databases
+maize_ftpos   <- file.path(destdir, "maize_ftpos.sqlite")
+maize_qtofpos_dir <- "C:/Users/ament/Desktop/Github/RDynLib_SQL/data/with_constraints/zenodo/with_constraints/maize_qtofpos.sqlite"
+maize_qtofpos <- file.path(destdir, "maize_qtofpos.sqlite")
+```
+
+
+
+
+
 ## Embedded Application
 
 It's also possible to embed an entire Shiny application within an R Markdown document using the `shinyAppDir` function. This example embeds a Shiny application located in another directory:
@@ -79,7 +93,9 @@ con_mqtneg  <- connect_dynlib(maize_qtofneg)
 con_fft     <- connect_dynlib(flax_ftneg)
 con_fqt     <- connect_dynlib(flax_qtofneg)
 con_hdgft   <- connect_dynlib(hdg_ftneg)
-con_mqtofpos   <- connect_dynlib(maize_qtpos)
+#con_mqtofpos   <- connect_dynlib(maize_qtpos)
+con_mqtpos <- DBI::dbConnect(RSQLite::SQLite(), maize_qtofpos)
+con_mftpos <- DBI::dbConnect(RSQLite::SQLite(), maize_ftpos)
 
 ```
 

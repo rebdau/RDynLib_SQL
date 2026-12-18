@@ -198,7 +198,7 @@ ft_maize_alignment <- Aligning_CrossDB_SQL(
   target_path = maize_ftpos,
   ref_expnr = 192,
   target_expnr = 56,
-  Assoc = NULL,
+  Assoc = here("data", "experiment_associations.txt"),
   err = 0.02,
   t.ini = 5,
   lc.err = 1,
@@ -206,7 +206,7 @@ ft_maize_alignment <- Aligning_CrossDB_SQL(
   minIon = 0.2,
   minPeaks = 0.4,
   startpoint = 1,
-  save_assoc = FALSE,
+  save_assoc = TRUE,
   spectrum_type_ref = "individual",
   spectrum_type_target = "individual",
   fragment_resolution = "unit",
@@ -368,7 +368,7 @@ align_2_exp_updated <- Aligning_Exp_SQL(
   IntThres = 100,
   startpoint = 1,
   tol = 0.01,
-  save_assoc = FALSE,
+  save_assoc = TRUE,
   spectrum_type_ref = "individual",
   spectrum_type_target = "individual"
 )

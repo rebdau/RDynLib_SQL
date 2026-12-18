@@ -237,15 +237,72 @@
        quote_id = quote_id, table_id = table_id, read_source = read_source)
 }
 
-# Strip generated wrappers while preserving the compound name and its qualifiers.
+#' @title Extract a normalized compound annotation name
+#'
+#' @description Extracts the compound name from a structured annotation
+#'   for comparison and duplicate detection.
+#'
+#' @details
+#' Removes alignment-based provenance wrappers, numerical annotation
+#' prefixes, surrounding square brackets, and structural confidence
+#' codes (ID, AN, KA, PU), including all information following them.
+#'
+#' The normalization is used only for comparison and does not modify
+#' the original annotation stored in the database.
+#'
+#' @param name Character vector containing compound annotations.
+#' @return A character vector of normalized compound names.
+#' @author Ahlam Mentag
+#' @noRd
 .transfer_label_key <- function(name) {
+  
   name <- .transfer_normalize(name)
-  name <- sub("^! (.*) ! [^!]+ ! [^!]+$", "\\1", name)
-  number <- "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"
-  name <- sub(paste0("^![0-9]+!", number, "!"), "", name, perl = TRUE)
-  .transfer_normalize(gsub("[\\h\\v]+", " ", name, perl = TRUE))
+  
+  # Remove alignment-based provenance wrappers.
+  name <- sub(
+    "^!\\s+(.*?)\\s+!\\s+[^!]+\\s+!\\s+[^!]+$",
+    "\\1",
+    name,
+    perl = TRUE
+  )
+  
+  # Remove numerical annotation prefixes such as !11!1!
+  # or !12!0.85!
+  number <- paste0(
+    "[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)",
+    "(?:[eE][+-]?[0-9]+)?"
+  )
+  
+  name <- sub(
+    paste0("^![0-9]+!", number, "!\\s*"),
+    "",
+    name,
+    perl = TRUE
+  )
+  
+  # Remove surrounding square brackets used for partial structures.
+  name <- sub(
+    "^\\[(.*)\\]$",
+    "\\1",
+    name,
+    perl = TRUE
+  )
+  
+  # Remove the structural confidence code and everything after it.
+  # Codes must occur as separate words.
+  name <- sub(
+    "\\s+(?:ID|AN|KA|PU)(?:\\s.*|$)",
+    "",
+    name,
+    perl = TRUE
+  )
+  
+  # Normalize whitespace and case.
+  name <- gsub("[\\h\\v]+", " ", name, perl = TRUE)
+  name <- tolower(name)
+  
+  .transfer_normalize(name)
 }
-
 #' @title Plan bidirectional annotation transfers
 #'
 #' @description Evaluates both directions of each alignment against the same
@@ -409,9 +466,28 @@
           (endsWith(paste0(" ", current$name), paste0(" ", label)) ||
              grepl(paste0(" ", label, " ! "), paste0(" ", current$name), fixed = TRUE))
       }, logical(1)))
-    recorded_names <- lapply(Filter(function(event) {
-      identical(event$recipient_compound_accession, recipient$accession)
-    }, history), `[[`, "new_name")
+    # Retrieve previously recorded annotation names for this compound.
+    recorded_names <- unlist(
+      lapply(
+        Filter(function(event) {
+          identical(
+            event$recipient_compound_accession,
+            recipient$accession
+          )
+        }, history),
+        `[[`,
+        "new_name"
+      ),
+      use.names = FALSE
+    )
+    
+    # Normalize historical annotation names for duplicate checking.
+    recorded_names <- unique(
+      .transfer_label_key(recorded_names)
+    )
+    
+    # Remove missing annotation names.
+    recorded_names <- recorded_names[!is.na(recorded_names)]
     
     donors <- vapply(group, function(p) p$src$accession, character(1))
     for (donor in sort(unique(donors), method = "radix")) {
@@ -427,7 +503,14 @@
         after$name <- p$report$transferred_name
         reason <- if (missing_name) "Replace missing name" else "Replace provisional annotation"
       }
-      if (after$name %in% recorded_names) next
+      # Compare the actual compound name with historical annotations,
+      # independently of annotation prefixes and provenance.
+      annotation_key <- .transfer_label_key(p$src$original$name)
+      
+      if (!is.na(annotation_key) &&
+          annotation_key %in% recorded_names) {
+        next
+      }
       name_present <- TRUE
       
       donor_schema <- p$src$schema
@@ -447,7 +530,9 @@
       p$report$reason <- reason
       writes[[length(writes) + 1L]] <- p
       current <- after
-      recorded_names <- c(recorded_names, list(after$name))
+      recorded_names <- unique(
+        c(recorded_names, annotation_key)
+      )
     }
   }
   
