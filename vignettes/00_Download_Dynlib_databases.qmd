@@ -107,6 +107,47 @@ file.exists(db_path)
 db_path
 ```
 
+#Check the database schema
+
+Before performing any downstream analysis, the database structure should be validated to ensure its compliance with the DynLib reference schema.
+
+The DynLib reference schemas are defined in YAML files, which provide a machine-readable description of the expected database structure. These files specify:
+
+- The required and optional tables and columns.
+- The expected SQL data types for each column.
+- Primary and foreign key constraints.
+- Uniqueness and nullability constraints.
+- Accepted values for specific columns, where applicable.
+- Repair instructions for certain missing columns or schema inconsistencies.
+
+Two reference schema files are provided to accommodate instrument-specific database structures:
+
+- `dynlib_ftms.yaml`:	Reference schema for DynLib databases containing  DynLib Ftms data, including multistage fragmentation (MSⁿ) data.
+- `dynlib_qtof.yaml`:	Reference schema for DynLib databases containing DynLib QTOF data.
+
+The appropriate schema file should be selected according to the type of data stored in the database.
+
+```{r}
+# Specify the instrument type: "FTMS" or "QTOF"
+instrument_type <- "FTMS"
+
+# Select the corresponding reference schema
+schema_file <- switch(
+    instrument_type,
+    FTMS = "dynlib_ftms.yaml",
+    QTOF = "dynlib_qtof.yaml",
+    stop("Unsupported instrument type.")
+)
+
+# Validate the database against the selected schema
+schema_issues <- validate_dynlib_schema(
+    db_file = db_path,
+    schema_file = schema_file
+)
+
+schema_issues
+```
+
 
 # Next steps
 
